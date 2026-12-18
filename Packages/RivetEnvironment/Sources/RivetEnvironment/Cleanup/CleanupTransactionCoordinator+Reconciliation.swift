@@ -282,8 +282,9 @@ extension CleanupTransactionCoordinator {
         }
 
         if !newlyQuarantined.isEmpty {
+            let quarantinedSnapshot = newlyQuarantined
             try await registry.transaction { mutableState in
-                for item in newlyQuarantined where !mutableState.quarantinedDirectories.contains(item) {
+                for item in quarantinedSnapshot where !mutableState.quarantinedDirectories.contains(item) {
                     mutableState.quarantinedDirectories.append(item)
                 }
             }

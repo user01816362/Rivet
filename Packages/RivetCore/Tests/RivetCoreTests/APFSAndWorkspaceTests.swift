@@ -68,10 +68,9 @@ struct APFSAndWorkspaceTests {
 
         // Verify read-only mode 0o444 on the stored immutable copy
         let storedURL = try SafePath.resolve(relativePath: firstRecord.relativePath, inside: workspaceRoot)
-        var st = stat()
-        let statRC = storedURL.path.withCString { Darwin.stat($0, &st) }
-        #expect(statRC == 0)
-        #expect((st.st_mode & 0o777) == 0o444)
+        let attrs = try FileManager.default.attributesOfItem(atPath: storedURL.path)
+        let perms = try #require(attrs[.posixPermissions] as? Int)
+        #expect((perms & 0o777) == 0o444)
 
         // Importing duplicate bytes under a different filename deduplicates cleanly
         let secondRecord = try layout.importImmutableOriginal(from: sourceB, label: "Duplicate")

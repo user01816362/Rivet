@@ -3,9 +3,9 @@
 *.xcworkspace
 .build/
 .swiftpm/
-DerivedData/
-build/
-dist/
+/DerivedData/
+/build/
+/dist/
 *.ipa
 *.xcarchive
 *.dSYM
