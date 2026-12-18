@@ -51,11 +51,25 @@ enum CheckpointIndexHelper {
             Darwin.open(cPath, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(0o600))
         }
         if fd >= 0 {
-            _ = Darwin.flock(fd, LOCK_EX)
+            var writeLock = Darwin.flock(
+                l_start: 0,
+                l_len: 0,
+                l_pid: 0,
+                l_type: Int16(F_WRLCK),
+                l_whence: Int16(SEEK_SET)
+            )
+            _ = Darwin.fcntl(fd, F_SETLKW, &writeLock)
         }
         defer {
             if fd >= 0 {
-                _ = Darwin.flock(fd, LOCK_UN)
+                var unlock = Darwin.flock(
+                    l_start: 0,
+                    l_len: 0,
+                    l_pid: 0,
+                    l_type: Int16(F_UNLCK),
+                    l_whence: Int16(SEEK_SET)
+                )
+                _ = Darwin.fcntl(fd, F_SETLK, &unlock)
                 Darwin.close(fd)
             }
         }

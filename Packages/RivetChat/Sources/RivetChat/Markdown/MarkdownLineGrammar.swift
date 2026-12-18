@@ -9,7 +9,7 @@ enum MarkdownLineGrammar {
     }
 
     static func normalizeLineEndings(_ source: String) -> String {
-        guard source.contains("\r") else { return source }
+        guard source.utf8.contains(0x0D) else { return source }
         var out = ""
         out.reserveCapacity(source.count)
         let scalars = Array(source.unicodeScalars)
