@@ -3,45 +3,75 @@ import RivetCore
 import RivetWorkbench
 
 extension InspectorViewModel {
-    // MARK: - Source Code Editor, Myers Unified Diff & Checkpoints
+    // MARK: - Source Code Editor, Off-Main Myers Unified Diff & Checkpoints
 
-    /// Opens a workspace-relative UTF-8 source file into the code editor and initializes live diffing.
+    /// Opens a workspace-relative UTF-8 source file into the code editor and computes its diff off `@MainActor`.
     func openSourceFile(relativePath: String) async {
         guard let layout = boundLayout else { return }
+        activeEditorDiffTask?.cancel()
+        editorDiffGeneration &+= 1
+        let generation = editorDiffGeneration
+
         do {
-            let text = try await Task.detached(priority: .userInitiated) {
+            let loaded = try await Task.detached(priority: .userInitiated) {
                 let url = try SafePath.resolve(relativePath: relativePath, inside: layout.rootURL)
                 let reader = try BoundedFileReader(url: url)
                 let cap = min(Int(min(reader.fileSize, UInt64(1_048_576))), 1_048_576)
                 let data = try reader.readUpTo(offset: 0, maxCount: cap)
-                return String(decoding: data, as: UTF8.self)
+                let text = String(decoding: data, as: UTF8.self)
+                let diff = UnifiedDiffEngine.computeDiff(
+                    oldText: text,
+                    newText: text,
+                    filePath: relativePath
+                )
+                return (text, diff)
             }.value
 
+            guard generation == editorDiffGeneration else { return }
             editorRelativePath = relativePath
-            editorOriginalContent = text
-            editorContent = text
-            editorDiff = UnifiedDiffEngine.computeDiff(
-                oldText: text,
-                newText: text,
-                filePath: relativePath
-            )
+            editorOriginalContent = loaded.0
+            editorContent = loaded.0
+            editorDiff = loaded.1
             lastError = nil
         } catch {
+            guard generation == editorDiffGeneration else { return }
             lastError = error.localizedDescription
         }
     }
 
-    /// Recomputes the Myers unified diff between the saved file and current editor buffer.
+    /// Recomputes the Myers unified diff off `@MainActor` with cooperative cancellation & monotonic token.
     func updateEditorDiff() {
+        activeEditorDiffTask?.cancel()
+        editorDiffGeneration &+= 1
+
         guard !editorRelativePath.isEmpty else {
             editorDiff = nil
             return
         }
-        editorDiff = UnifiedDiffEngine.computeDiff(
-            oldText: editorOriginalContent,
-            newText: editorContent,
-            filePath: editorRelativePath
-        )
+
+        let generation = editorDiffGeneration
+        let oldText = editorOriginalContent
+        let newText = editorContent
+        let filePath = editorRelativePath
+
+        activeEditorDiffTask = Task { @MainActor [weak self] in
+            let computed = await Task.detached(priority: .userInitiated) {
+                guard !Task.isCancelled else { return nil as FileDiffSummary? }
+                return UnifiedDiffEngine.computeDiff(
+                    oldText: oldText,
+                    newText: newText,
+                    filePath: filePath
+                )
+            }.value
+
+            guard let self,
+                  !Task.isCancelled,
+                  self.editorDiffGeneration == generation,
+                  let computed else {
+                return
+            }
+            self.editorDiff = computed
+        }
     }
 
     /// Creates a verified APFS-first checkpoint of `Source/`, then atomically writes the edited buffer.

@@ -10,7 +10,6 @@ public struct IncrementalMarkdownState: Codable, Hashable, Sendable {
     public private(set) var isFinished: Bool
 
     private var pendingUTF8: [UInt8]
-    private var committedBlocks: [MarkdownBlock]
     private var tailSource: String
 
     public init() {
@@ -19,7 +18,6 @@ public struct IncrementalMarkdownState: Codable, Hashable, Sendable {
         self.committedBlockCount = 0
         self.isFinished = false
         self.pendingUTF8 = []
-        self.committedBlocks = []
         self.tailSource = ""
     }
 
@@ -75,33 +73,55 @@ public struct IncrementalMarkdownState: Codable, Hashable, Sendable {
         let stablePrefix = String(tailSource[..<splitIndex])
         let remainder = String(tailSource[splitIndex...])
         let newlyCommittedKinds = StreamingMarkdownParser.parseKinds(from: stablePrefix)
-        let baseIndex = committedBlocks.count
+
+        // Drop only the live tail slice in place so committed blocks are never copied.
+        if blocks.count > committedBlockCount {
+            blocks.removeSubrange(committedBlockCount..<blocks.count)
+        }
+        let baseIndex = committedBlockCount
+        blocks.reserveCapacity(baseIndex + newlyCommittedKinds.count)
         for (offset, kind) in newlyCommittedKinds.enumerated() {
             let index = baseIndex + offset
-            committedBlocks.append(MarkdownBlock(
+            blocks.append(MarkdownBlock(
                 id: "block-\(index)",
                 revision: MarkdownBlock.contentRevision(for: kind),
                 kind: kind
             ))
         }
-        committedBlockCount = committedBlocks.count
+        committedBlockCount = blocks.count
         tailSource = remainder
     }
 
     private mutating func reparseTail() {
         let tailKinds = StreamingMarkdownParser.parseKinds(from: tailSource)
-        var combined = committedBlocks
-        combined.reserveCapacity(committedBlocks.count + tailKinds.count)
-        let baseIndex = committedBlocks.count
-        for (offset, kind) in tailKinds.enumerated() {
+        let baseIndex = committedBlockCount
+        let newTotal = baseIndex + tailKinds.count
+
+        // Update only the mutable tail slice in place without copying `blocks[0..<committedBlockCount]`.
+        let existingTailCount = blocks.count - baseIndex
+        let sharedCount = min(existingTailCount, tailKinds.count)
+        for offset in 0..<sharedCount {
             let index = baseIndex + offset
-            combined.append(MarkdownBlock(
-                id: "block-\(index)",
-                revision: MarkdownBlock.contentRevision(for: kind),
-                kind: kind
-            ))
+            let kind = tailKinds[offset]
+            let revision = MarkdownBlock.contentRevision(for: kind)
+            if blocks[index].revision != revision || blocks[index].kind != kind {
+                blocks[index] = MarkdownBlock(id: "block-\(index)", revision: revision, kind: kind)
+            }
         }
-        blocks = combined
+        if existingTailCount > tailKinds.count {
+            blocks.removeSubrange(newTotal..<blocks.count)
+        } else if tailKinds.count > existingTailCount {
+            blocks.reserveCapacity(newTotal)
+            for offset in existingTailCount..<tailKinds.count {
+                let index = baseIndex + offset
+                let kind = tailKinds[offset]
+                blocks.append(MarkdownBlock(
+                    id: "block-\(index)",
+                    revision: MarkdownBlock.contentRevision(for: kind),
+                    kind: kind
+                ))
+            }
+        }
     }
 
     /// Finds the byte count of the longest prefix that does not end mid-UTF-8 scalar.
@@ -141,39 +161,60 @@ public struct IncrementalMarkdownState: Codable, Hashable, Sendable {
         return count
     }
 
-    /// Finds a boundary immediately after a `\n`-terminated blank line outside any open code fence.
-    /// Nothing appended after such a blank line can alter blocks parsed before it.
+    /// Finds a boundary immediately after a terminated blank line (`\n`, `\r\n`, or confirmed standalone `\r`)
+    /// outside any open code fence by scanning Unicode scalars directly (avoiding Swift's CRLF grapheme-cluster
+    /// pitfall while preserving strict byte-boundary invariance for trailing `\r`).
     private static func findSafeCommitSplitIndex(in text: String) -> String.Index? {
         guard !text.isEmpty else { return nil }
+        let scalars = text.unicodeScalars
         var openFenceChar: Character?
         var openFenceLength = 0
         var lastSafeIndex: String.Index?
-        var lineStart = text.startIndex
-        var cursor = text.startIndex
+        var lineStart = scalars.startIndex
+        var cursor = scalars.startIndex
 
-        while cursor < text.endIndex {
-            let ch = text[cursor]
-            let next = text.index(after: cursor)
-            if ch == "\n" {
-                let rawLine = text[lineStart..<cursor]
-                let line = rawLine.hasSuffix("\r") ? String(rawLine.dropLast()) : String(rawLine)
-                if line.contains("\r") {
-                    return nil
+        while cursor < scalars.endIndex {
+            let scalar = scalars[cursor]
+            let nextAfterCursor = scalars.index(after: cursor)
+
+            let lineEnd: String.UnicodeScalarView.Index
+            let nextLineStart: String.UnicodeScalarView.Index
+
+            if scalar == "\n" {
+                lineEnd = cursor
+                nextLineStart = nextAfterCursor
+            } else if scalar == "\r" {
+                // Defer a trailing `\r` at the end of the current buffer because the next chunk
+                // may start with `\n` to complete a single CRLF line ending.
+                if nextAfterCursor == scalars.endIndex {
+                    break
                 }
-                if let fence = openFenceChar {
-                    if MarkdownLineGrammar.isClosingFence(line, char: fence, minLength: openFenceLength) {
-                        openFenceChar = nil
-                        openFenceLength = 0
-                    }
-                } else if let opened = MarkdownLineGrammar.parseOpeningFence(line) {
-                    openFenceChar = opened.char
-                    openFenceLength = opened.length
-                } else if line.trimmingCharacters(in: .whitespaces).isEmpty {
-                    lastSafeIndex = next
+                lineEnd = cursor
+                if scalars[nextAfterCursor] == "\n" {
+                    nextLineStart = scalars.index(after: nextAfterCursor)
+                } else {
+                    nextLineStart = nextAfterCursor
                 }
-                lineStart = next
+            } else {
+                cursor = nextAfterCursor
+                continue
             }
-            cursor = next
+
+            let line = String(scalars[lineStart..<lineEnd])
+            if let fence = openFenceChar {
+                if MarkdownLineGrammar.isClosingFence(line, char: fence, minLength: openFenceLength) {
+                    openFenceChar = nil
+                    openFenceLength = 0
+                }
+            } else if let opened = MarkdownLineGrammar.parseOpeningFence(line) {
+                openFenceChar = opened.char
+                openFenceLength = opened.length
+            } else if line.trimmingCharacters(in: .whitespaces).isEmpty {
+                lastSafeIndex = nextLineStart
+            }
+
+            lineStart = nextLineStart
+            cursor = nextLineStart
         }
 
         return lastSafeIndex

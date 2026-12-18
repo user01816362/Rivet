@@ -41,6 +41,9 @@ struct SafePathTests {
     func filenameSanitization() {
         #expect(SafePath.sanitizedFilename("/tmp/dir/Atlas-48.ipa") == "Atlas-48.ipa")
         #expect(SafePath.sanitizedFilename("..hidden.bin") == "hidden.bin")
+        #expect(SafePath.sanitizedFilename(". _.foo") == "foo")
+        #expect(SafePath.sanitizedFilename("_ . - .bar.plist") == "bar.plist")
+        #expect(SafePath.sanitizedFilename(". . .", fallback: "safe.bin") == "safe.bin")
         #expect(SafePath.sanitizedFilename("///", fallback: "artifact.bin") == "artifact.bin")
         #expect(SafePath.isSafeSingleComponent(SafePath.sanitizedFilename("weird name (1).ipa")))
     }

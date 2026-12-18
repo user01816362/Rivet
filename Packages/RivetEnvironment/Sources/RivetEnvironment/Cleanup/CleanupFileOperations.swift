@@ -189,10 +189,12 @@ enum CleanupFileOperations {
     }
 
     /// Copies the working directory and any required cached base image into durable Application Support
-    /// (`offline-pinned/<workingDirectoryName>`) so the pinned environment survives Caches eviction.
+    /// (`offline-pinned/<workingDirectoryName>`) using staged atomic replacement so existing pinned
+    /// offline state is never destroyed if copying fails (such as `ENOSPC`).
     static func pinOfflineEnvironment(
         lease: EnvironmentLeaseRecord,
-        layout: EnvironmentStorageLayout
+        layout: EnvironmentStorageLayout,
+        copyOperation: (URL, URL) throws -> CloneOutcome = APFSStorageHelper.cloneOrCopy
     ) throws -> URL {
         let fm = FileManager.default
         let pinRoot = try SafePath.resolve(
@@ -207,24 +209,59 @@ enum CleanupFileOperations {
         )
         let workingDst = pinRoot.appendingPathComponent("working", isDirectory: true)
         if fm.fileExists(atPath: workingSrc.path) {
-            if fm.fileExists(atPath: workingDst.path) {
-                try fm.removeItem(at: workingDst)
+            let txID = UUID().uuidString.lowercased()
+            let workingStaging = pinRoot.appendingPathComponent("working.staging-\(txID)", isDirectory: true)
+            let workingDisplaced = pinRoot.appendingPathComponent("working.prev-\(txID)", isDirectory: true)
+            var stagingConsumed = false
+            defer {
+                if !stagingConsumed, fm.fileExists(atPath: workingStaging.path) {
+                    try? fm.removeItem(at: workingStaging)
+                }
             }
-            _ = try APFSStorageHelper.cloneOrCopy(from: workingSrc, to: workingDst)
+
+            // Stage complete copy BEFORE touching existing `workingDst`.
+            _ = try copyOperation(workingSrc, workingStaging)
+
+            if fm.fileExists(atPath: workingDst.path) {
+                try fm.moveItem(at: workingDst, to: workingDisplaced)
+                do {
+                    try fm.moveItem(at: workingStaging, to: workingDst)
+                    stagingConsumed = true
+                    try? fm.removeItem(at: workingDisplaced)
+                } catch {
+                    try? fm.moveItem(at: workingDisplaced, to: workingDst)
+                    throw error
+                }
+            } else {
+                try fm.moveItem(at: workingStaging, to: workingDst)
+                stagingConsumed = true
+            }
         } else if !fm.fileExists(atPath: workingDst.path) {
             try fm.createDirectory(at: workingDst, withIntermediateDirectories: true)
         }
 
         if let digest = lease.baseImageDigest, LinuxImageCatalog.isValidSHA256Hex(digest) {
+            let normalized = digest.lowercased()
             let cachedBase = try SafePath.resolve(
-                relativePath: digest.lowercased(),
+                relativePath: normalized,
                 inside: layout.cachedBasesDirectoryURL
             )
             let pinnedBaseDir = pinRoot.appendingPathComponent("base", isDirectory: true)
-            let pinnedBaseDst = pinnedBaseDir.appendingPathComponent(digest.lowercased())
+            let pinnedBaseDst = pinnedBaseDir.appendingPathComponent(normalized)
             if fm.fileExists(atPath: cachedBase.path) && !fm.fileExists(atPath: pinnedBaseDst.path) {
                 try fm.createDirectory(at: pinnedBaseDir, withIntermediateDirectories: true)
-                _ = try APFSStorageHelper.cloneOrCopy(from: cachedBase, to: pinnedBaseDst)
+                let baseStaging = pinnedBaseDir.appendingPathComponent(
+                    ".base-staging-\(UUID().uuidString.lowercased())"
+                )
+                var baseMoved = false
+                defer {
+                    if !baseMoved, fm.fileExists(atPath: baseStaging.path) {
+                        try? fm.removeItem(at: baseStaging)
+                    }
+                }
+                _ = try copyOperation(cachedBase, baseStaging)
+                try fm.moveItem(at: baseStaging, to: pinnedBaseDst)
+                baseMoved = true
             }
         }
 

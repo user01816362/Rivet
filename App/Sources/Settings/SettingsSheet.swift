@@ -16,6 +16,8 @@ struct SettingsSheet: View {
 
     let appState: RivetAppState
 
+    @State private var didCopyMCPEndpoint = false
+
     init(appState: RivetAppState) {
         self.appState = appState
     }
@@ -162,12 +164,15 @@ struct SettingsSheet: View {
 
     @ViewBuilder
     private func localMCPBridgeSection(palette: RivetPalette) -> some View {
+        let toolCount = TypedToolRegistry.default.tools.count
+        let liveEndpoint = activity.mcpListenPort.map { "http://127.0.0.1:\($0)/mcp" }
+
         InspectorSectionCard(
             title: "Opt-In Local MCP Bridge",
             subtitle: "MCP \(MCPPolicyBridge.protocolVersion) · Loopback-only transport"
         ) {
             InspectorBadgePill(
-                text: "\(activity.mcpConnectionCount)/\(MCPPolicyBridge.maxConcurrentConnections)",
+                text: "\(activity.mcpConnectionCount) / \(MCPPolicyBridge.maxConcurrentConnections)",
                 tint: activity.mcpBridgeEnabled ? palette.statusVerified : palette.secondaryText,
                 systemImage: "network"
             )
@@ -176,13 +181,47 @@ struct SettingsSheet: View {
                 .font(.footnote.weight(.medium))
                 .tint(palette.graphiteAccent)
 
+            if activity.mcpBridgeEnabled {
+                Divider().overlay { palette.hairline }
+
+                InspectorKeyValueRow(
+                    label: "Loopback Endpoint",
+                    value: liveEndpoint ?? "Starting loopback listener…",
+                    isTechnicalLTR: true
+                )
+
+                if let liveEndpoint {
+                    Button {
+                        InspectorFormatting.copyToPasteboard(liveEndpoint)
+                        didCopyMCPEndpoint = true
+                    } label: {
+                        Label(
+                            didCopyMCPEndpoint ? "Copied Endpoint" : "Copy MCP Endpoint",
+                            systemImage: didCopyMCPEndpoint ? "checkmark" : "doc.on.doc"
+                        )
+                        .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                InspectorKeyValueRow(
+                    label: "Registered Surface",
+                    value: "\(toolCount) tools · 6 live JSON resources"
+                )
+            }
+
             InspectorKeyValueRow(label: "Allowed Hosts", value: "localhost · 127.0.0.1 · [::1]", isTechnicalLTR: true)
             InspectorKeyValueRow(
                 label: "Active Connections",
-                value: "\(activity.mcpConnectionCount)/\(MCPPolicyBridge.maxConcurrentConnections)",
+                value: "\(activity.mcpConnectionCount) / \(MCPPolicyBridge.maxConcurrentConnections)",
                 isTechnicalLTR: true
             )
             InspectorKeyValueRow(label: "Policy Inheritance", value: "Enforces workspace mode, budgets & taint guard")
+
+            Text("Loopback-only disclosure: binds strictly to 127.0.0.1 with Host/Origin validation, never listens on LAN/WAN interfaces, and inherits active workspace mode, budgets, host approval gates, and untrusted-input taint guards.")
+                .font(.caption2)
+                .foregroundStyle(palette.secondaryText)
         }
     }
 

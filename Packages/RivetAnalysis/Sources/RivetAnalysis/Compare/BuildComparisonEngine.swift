@@ -33,6 +33,9 @@ public enum BuildComparisonEngine {
         var sectionDeltas: [SectionDelta] = []
         var symbolDeltas: [SymbolDelta] = []
         var entitlementDrift: [EntitlementDrift] = []
+        var objcAPIDeltas: [ObjCAPIDelta] = []
+        var swiftTypeDeltas: [SwiftTypeDelta] = []
+        var hardeningDeltas: [HardeningDelta] = []
 
         let baseMap = indexSlices(from: baseline, side: "baseline", ambiguous: &ambiguousMatches)
         let candMap = indexSlices(from: candidate, side: "candidate", ambiguous: &ambiguousMatches)
@@ -59,6 +62,9 @@ public enum BuildComparisonEngine {
                     entitlementDrift: &entitlementDrift,
                     warnings: &warnings
                 )
+                StructuralSliceComparator.compareObjCAPI(baseline: b, candidate: c, into: &objcAPIDeltas)
+                StructuralSliceComparator.compareSwiftTypes(baseline: b, candidate: c, into: &swiftTypeDeltas)
+                StructuralSliceComparator.compareHardening(baseline: b, candidate: c, into: &hardeningDeltas)
 
             case let (b?, nil):
                 unmatchedBase.append(b)
@@ -97,6 +103,11 @@ public enum BuildComparisonEngine {
             ambiguousMatches: &ambiguousMatches
         )
 
+        let plistDrift = StructuralSliceComparator.compareBundlePlists(
+            baseline: baseline,
+            candidate: candidate
+        )
+
         return BuildComparisonReport(
             baselineName: baseline.artifactName,
             candidateName: candidate.artifactName,
@@ -127,7 +138,20 @@ public enum BuildComparisonEngine {
                 ($0.binaryRelativePath, $0.architecture, $0.entitlementKey) <
                     ($1.binaryRelativePath, $1.architecture, $1.entitlementKey)
             },
-            warnings: warnings
+            warnings: warnings,
+            objcAPIDeltas: objcAPIDeltas.sorted {
+                ($0.binaryRelativePath, $0.architecture, $0.identifier) <
+                    ($1.binaryRelativePath, $1.architecture, $1.identifier)
+            },
+            swiftTypeDeltas: swiftTypeDeltas.sorted {
+                ($0.binaryRelativePath, $0.architecture, $0.typeName) <
+                    ($1.binaryRelativePath, $1.architecture, $1.typeName)
+            },
+            plistDrift: plistDrift,
+            hardeningDeltas: hardeningDeltas.sorted {
+                ($0.binaryRelativePath, $0.architecture, $0.attribute) <
+                    ($1.binaryRelativePath, $1.architecture, $1.attribute)
+            }
         )
     }
 
@@ -151,8 +175,14 @@ public enum BuildComparisonEngine {
         baseline: ArtifactInventory,
         candidate: ArtifactInventory
     ) -> [ResourceDelta] {
-        let baseByPath = Dictionary(uniqueKeysWithValues: baseline.entries.map { ($0.relativePath, $0) })
-        let candByPath = Dictionary(uniqueKeysWithValues: candidate.entries.map { ($0.relativePath, $0) })
+        let baseByPath = Dictionary(
+            baseline.entries.map { ($0.relativePath, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        let candByPath = Dictionary(
+            candidate.entries.map { ($0.relativePath, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
         let allPaths = Set(baseByPath.keys).union(candByPath.keys)
 
         var deltas: [ResourceDelta] = []

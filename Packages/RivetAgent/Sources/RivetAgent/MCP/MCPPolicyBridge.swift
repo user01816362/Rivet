@@ -120,6 +120,8 @@ public actor MCPPolicyBridge {
             return await handleToolsCall(request: request, context: context)
         case "resources/list":
             return await handleResourcesList(request: request, context: context)
+        case "resources/templates/list":
+            return handleResourcesTemplatesList(request: request)
         case "resources/read":
             return await handleResourcesRead(request: request, context: context)
         default:
@@ -232,27 +234,46 @@ public actor MCPPolicyBridge {
         let combinedArgValues = stringArgs.values.joined(separator: "\n")
         let mcpTaint = UntrustedInputTaintGuard.inspect(combinedArgValues)
         let mergedTaint = mergeTaint(existing: context.sourceTaint, incoming: mcpTaint)
+        let effectiveContext = context.with(sourceTaint: mergedTaint)
 
-        let effectiveContext = ToolExecutionContext(
-            workspace: context.workspace,
-            taskID: context.taskID,
-            scope: context.scope,
-            projectNetworkOptOut: context.projectNetworkOptOut,
-            sourceTaint: mergedTaint,
-            stepIndex: context.stepIndex,
-            idempotencyKey: context.idempotencyKey,
-            installedSDKs: context.installedSDKs,
-            hasLocalCompilerToolchain: context.hasLocalCompilerToolchain,
-            checkpointStore: context.checkpointStore,
-            terminalManager: context.terminalManager,
-            taskStore: context.taskStore
-        )
-
-        let execResult = await executor.execute(
+        var execResult = await executor.execute(
             toolName: canonicalName,
             arguments: stringArgs,
             context: effectiveContext
         )
+
+        // Delegate `.requiresUserApproval` to host UI bridge when attached; hard denials are never delegated.
+        if !execResult.succeeded,
+           execResult.error?.code == "agent.policy.approval-required",
+           let appBridge = effectiveContext.appBridge {
+            var sanitizedArgs: [String: String] = [:]
+            for (k, v) in stringArgs {
+                let clipped = v.count > 160 ? String(v.prefix(160)) + "..." : v
+                sanitizedArgs[k] = SecretRedactor.redact(clipped).redacted
+            }
+            let approvalRequest = AppApprovalRequest(
+                taskID: effectiveContext.taskID,
+                toolName: canonicalName,
+                reason: execResult.error?.message ?? execResult.summary,
+                expandedAction: execResult.error?.nextAction ?? "Approve \(canonicalName)",
+                mode: effectiveContext.scope.mode,
+                argumentsSummary: sanitizedArgs
+            )
+            let approved = await appBridge.requestUserApproval(approvalRequest)
+            if approved {
+                let outcome = AppApprovalOutcome(
+                    requestID: approvalRequest.id,
+                    approved: true,
+                    note: "Approved via host UI for MCP tools/call"
+                )
+                execResult = await executor.execute(
+                    toolName: canonicalName,
+                    arguments: stringArgs,
+                    context: effectiveContext,
+                    hostApproval: outcome
+                )
+            }
+        }
 
         if !execResult.succeeded {
             let err = execResult.error ?? RivetStructuredError(

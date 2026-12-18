@@ -22,12 +22,23 @@ public enum MinimalZipBuilder {
 
     /// Computes standard IEEE 802.3 CRC-32 (polynomial `0xEDB88320`).
     public static func crc32(_ data: Data) -> UInt32 {
-        var crc: UInt32 = 0xFFFF_FFFF
-        for byte in data {
-            let tableIndex = Int((crc ^ UInt32(byte)) & 0xFF)
-            crc = crcTable[tableIndex] ^ (crc >> 8)
+        crc32Update(0, data: data)
+    }
+
+    /// Incrementally updates a standard IEEE 802.3 CRC-32 checksum with `data`.
+    /// Pass `0` as the initial `crc` for the first chunk.
+    public static func crc32Update(_ crc: UInt32, data: Data) -> UInt32 {
+        if data.isEmpty {
+            return crc
         }
-        return ~crc
+        return data.withUnsafeBytes { rawBuffer in
+            var state = ~crc
+            for byte in rawBuffer {
+                let tableIndex = Int((state ^ UInt32(byte)) & 0xFF)
+                state = crcTable[tableIndex] ^ (state >> 8)
+            }
+            return ~state
+        }
     }
 
     /// Compresses `data` into raw RFC 1951 DEFLATE bytes (suitable for ZIP method 8)
@@ -68,19 +79,33 @@ public enum MinimalZipBuilder {
     }
 
     /// Decompresses raw RFC 1951 DEFLATE bytes (ZIP method 8) with a strict output cap.
+    /// Allocates `maxOutputBytes + 1` bytes so an exact `maxOutputBytes` payload is never
+    /// confused with silent truncation.
     public static func rawInflate(_ data: Data, maxOutputBytes: Int) throws -> Data {
         guard maxOutputBytes >= 0 else {
             throw RivetCoreError.compressionFailed(reason: "maxOutputBytes must be non-negative")
-        }
-        if maxOutputBytes == 0 {
-            return Data()
         }
         let normalized = Data(data)
         if normalized.isEmpty {
             return Data()
         }
+        if normalized.count == 2,
+           normalized.rivetReadUInt8(at: 0) == 0x03,
+           normalized.rivetReadUInt8(at: 1) == 0x00 {
+            return Data()
+        }
+        if maxOutputBytes == 0 {
+            throw RivetCoreError.compressionFailed(
+                reason: "decompressed output exceeded maxOutputBytes limit (0)"
+            )
+        }
 
-        var dstBuffer = [UInt8](repeating: 0, count: maxOutputBytes)
+        let (allocCapacity, capOverflow) = maxOutputBytes.addingReportingOverflow(1)
+        guard !capOverflow else {
+            throw RivetCoreError.compressionFailed(reason: "maxOutputBytes + 1 overflow")
+        }
+
+        var dstBuffer = [UInt8](repeating: 0, count: allocCapacity)
         let decodedSize: Int = normalized.withUnsafeBytes { rawSrc in
             guard let srcBase = rawSrc.bindMemory(to: UInt8.self).baseAddress else {
                 return 0
@@ -89,7 +114,7 @@ public enum MinimalZipBuilder {
                 guard let dstBase = dstPtr.baseAddress else { return 0 }
                 return compression_decode_buffer(
                     dstBase,
-                    maxOutputBytes,
+                    allocCapacity,
                     srcBase,
                     normalized.count,
                     nil,
@@ -101,6 +126,11 @@ public enum MinimalZipBuilder {
         guard decodedSize > 0 else {
             throw RivetCoreError.compressionFailed(
                 reason: "compression_decode_buffer returned 0 bytes"
+            )
+        }
+        guard decodedSize <= maxOutputBytes else {
+            throw RivetCoreError.compressionFailed(
+                reason: "decompressed output exceeded maxOutputBytes limit (\(maxOutputBytes))"
             )
         }
         return Data(dstBuffer.prefix(decodedSize))

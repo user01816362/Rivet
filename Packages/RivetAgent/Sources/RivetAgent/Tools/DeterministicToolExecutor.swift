@@ -12,10 +12,16 @@ struct ToolHandlerOutput: Sendable {
     let evidenceCoordinates: [EvidenceCoordinate]
 }
 
+/// Internal `Error` wrapper carrying a `RivetStructuredError` payload across throwing handlers.
+private struct StructuredToolFailure: Error, Sendable {
+    let structured: RivetStructuredError
+}
+
 /// Deterministic tool execution boundary owned strictly outside the AI model.
 /// Validates tool definitions, typed parameter schemas, `SafePath` confinement, and
 /// `PermissionPolicyEngine` rules before dispatching to `RivetCore`, `RivetAnalysis`,
-/// `RivetWorkbench`, or `RivetEnvironment`, and records receipts in `DurableTaskStore`.
+/// `RivetWorkbench`, `RivetEnvironment`, or `RivetAppControlBridge`, and records receipts
+/// in `DurableTaskStore`.
 public struct DeterministicToolExecutor: Sendable {
     public let registry: TypedToolRegistry
 
@@ -24,18 +30,24 @@ public struct DeterministicToolExecutor: Sendable {
     }
 
     /// Executes a registered typed tool deterministically under `context`.
+    /// When `hostApproval` carries an explicit host-UI single-call approval (`approved == true`),
+    /// a `.requiresUserApproval` policy pause may proceed for this single call; hard `.denied`
+    /// decisions (immutable Originals, taint injection, network opt-out, scope mutation, revoked scope)
+    /// can NEVER be bypassed.
     public func execute(
         toolName: String,
         arguments: [String: String],
-        context: ToolExecutionContext
+        context: ToolExecutionContext,
+        hostApproval: AppApprovalOutcome? = nil
     ) async -> RivetToolExecutionResult {
         let startTime = Date()
+        let canonicalName = MCPToolNameCodec.decode(toolName)
 
         // 1. Resolve tool definition
-        guard let tool = registry.tool(named: toolName) else {
-            let error = RivetAgentError.unknownTool(name: toolName).structured
+        guard let tool = registry.tool(named: canonicalName) else {
+            let error = RivetAgentError.unknownTool(name: canonicalName).structured
             return RivetToolExecutionResult(
-                toolName: toolName,
+                toolName: canonicalName,
                 toolVersion: "unknown",
                 succeeded: false,
                 summary: error.message,
@@ -82,6 +94,9 @@ public struct DeterministicToolExecutor: Sendable {
             break
 
         case .requiresUserApproval(let reason, let expandedAction):
+            if hostApproval?.approved == true {
+                break
+            }
             let approvalError = RivetStructuredError(
                 code: "agent.policy.approval-required",
                 stage: "permission-approval",
@@ -163,12 +178,29 @@ public struct DeterministicToolExecutor: Sendable {
         do {
             let output = try await dispatch(tool: tool, arguments: arguments, context: context)
             let secs = elapsed(since: startTime)
+
+            let isMutating = tool.sideEffect == .workspaceMutation
+                || tool.sideEffect == .environmentMutation
+                || tool.sideEffect == .irreversibleAction
+            if isMutating {
+                await context.appBridge?.notifyWorkspaceDidMutate(
+                    reason: "\(tool.name): \(output.summary)"
+                )
+            }
+
+            let receiptSummary: String
+            if let approval = hostApproval, approval.approved {
+                receiptSummary = "\(output.summary) [host-approved:\(approval.requestID.prefix(8))]"
+            } else {
+                receiptSummary = output.summary
+            }
+
             await recordStepReceiptIfTracked(
                 context: context,
                 tool: tool,
                 arguments: arguments,
                 status: .verified,
-                summary: output.summary,
+                summary: receiptSummary,
                 evidence: output.evidenceCoordinates,
                 error: nil,
                 startedAt: startTime
@@ -208,56 +240,28 @@ public struct DeterministicToolExecutor: Sendable {
         }
     }
 
-    // MARK: - Dispatch Router
+    // MARK: - Domain Dispatch Router
 
     private func dispatch(
         tool: RivetToolDefinition,
         arguments: [String: String],
         context: ToolExecutionContext
     ) async throws -> ToolHandlerOutput {
-        switch tool.name {
-        case "project.list_files":
-            return try handleProjectListFiles(arguments: arguments, context: context)
-        case "project.read_file":
-            return try handleProjectReadFile(arguments: arguments, context: context)
-        case "project.search":
-            return try handleProjectSearch(arguments: arguments, context: context)
-        case "artifact.inventory":
-            return try handleArtifactInventory(arguments: arguments, context: context)
-        case "artifact.index_evidence":
-            return try handleArtifactIndexEvidence(arguments: arguments, context: context)
-        case "artifact.search_evidence":
-            return try handleArtifactSearchEvidence(arguments: arguments, context: context)
-        case "artifact.compare_builds":
-            return try handleArtifactCompareBuilds(arguments: arguments, context: context)
-        case "report.export":
-            return try handleReportExport(arguments: arguments, context: context)
-        case "report.vela_handoff":
-            return try handleReportVelaHandoff(arguments: arguments, context: context)
-        case "workbench.create_checkpoint":
-            return try handleCreateCheckpoint(arguments: arguments, context: context)
-        case "workbench.list_checkpoints":
-            return try handleListCheckpoints(context: context)
-        case "workbench.restore_checkpoint":
-            return try handleRestoreCheckpoint(arguments: arguments, context: context)
-        case "workbench.compute_diff":
-            return try handleComputeDiff(arguments: arguments, context: context)
-        case "workbench.apply_source_edit":
-            return try handleApplySourceEdit(arguments: arguments, context: context)
-        case "workbench.hex_page":
-            return try handleHexPage(arguments: arguments, context: context)
-        case "workbench.patch_preview":
-            return try handlePatchPreview(arguments: arguments, context: context)
-        case "workbench.patch_apply_scratch":
-            return try handlePatchApplyScratch(arguments: arguments, context: context)
-        case "workbench.patch_restore":
-            return try handlePatchRestore(arguments: arguments, context: context)
-        case "workbench.build_preflight":
-            return try handleBuildPreflight(arguments: arguments, context: context)
-        case "environment.plan":
-            return try handleEnvironmentPlan(arguments: arguments, context: context)
-        case "terminal.run_agent_command":
-            return try await handleRunAgentCommand(arguments: arguments, context: context)
+        switch tool.domain {
+        case "meta", "app":
+            return try await dispatchMetaAndApp(tool: tool, arguments: arguments, context: context)
+        case "project":
+            return try await dispatchProject(tool: tool, arguments: arguments, context: context)
+        case "artifact", "analysis":
+            return try await dispatchAnalysis(tool: tool, arguments: arguments, context: context)
+        case "workbench":
+            return try await dispatchWorkbench(tool: tool, arguments: arguments, context: context)
+        case "environment", "terminal":
+            return try await dispatchEnvironmentAndTerminal(tool: tool, arguments: arguments, context: context)
+        case "chat", "task", "mcp":
+            return try await dispatchChatTaskAndMCP(tool: tool, arguments: arguments, context: context)
+        case "report":
+            return try dispatchReport(tool: tool, arguments: arguments, context: context)
         default:
             throw RivetAgentError.unknownTool(name: tool.name)
         }
@@ -267,6 +271,20 @@ public struct DeterministicToolExecutor: Sendable {
 
     func resolveWorkspacePath(_ relativePath: String, in workspace: ProjectWorkspaceLayout) throws -> URL {
         try SafePath.resolve(relativePath: relativePath, inside: workspace.rootURL)
+    }
+
+    func requireAppBridge(_ context: ToolExecutionContext, toolName: String) throws -> any RivetAppControlBridge {
+        guard let bridge = context.appBridge else {
+            throw StructuredToolFailure(
+                structured: RivetStructuredError(
+                    code: "agent.bridge.unavailable",
+                    stage: toolName,
+                    message: "Tool '\(toolName)' requires an attached RivetAppControlBridge host UI connection.",
+                    nextAction: "Attach a live RivetAppControlBridge or invoke workspace-file tools directly."
+                )
+            )
+        }
+        return bridge
     }
 
     static func encodeJSON<T: Encodable>(_ value: T) throws -> String {
@@ -312,12 +330,15 @@ public struct DeterministicToolExecutor: Sendable {
     }
 
     static func normalizeError(_ error: Error, toolName: String) -> RivetStructuredError {
-        if let structured = error as? RivetStructuredError { return structured }
+        if let wrapped = error as? StructuredToolFailure { return wrapped.structured }
         if let core = error as? RivetCoreError { return core.structured }
         if let analysis = error as? RivetAnalysisError { return analysis.structured }
         if let workbench = error as? RivetWorkbenchError { return workbench.structured }
+        if let patchErr = error as? SourcePatchError { return patchErr.structured }
         if let env = error as? RivetEnvironmentError { return env.structured }
+        if let termErr = error as? TerminalExecutionError { return termErr.structured }
         if let chat = error as? RivetChatError { return chat.structured }
+        if let streamErr = error as? BYOKStreamingError { return streamErr.structured }
         if let agent = error as? RivetAgentError { return agent.structured }
         return RivetStructuredError(
             code: "agent.tool.execution-failed",
@@ -354,7 +375,7 @@ public struct DeterministicToolExecutor: Sendable {
             title: tool.name,
             toolName: tool.name,
             toolVersion: tool.version,
-            environment: .nativeIOSWorkspace,
+            environment: context.activeBackend,
             inputsSummary: sanitizedInputs,
             status: status,
             outputsSummary: summary,

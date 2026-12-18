@@ -117,18 +117,21 @@ public actor CleanupTransactionCoordinator {
         }
     }
 
-    /// Installs a verified base image archive or directory into evictable Caches keyed by SHA-256 digest.
+    /// Atomically stages, SHA-256 verifies (both regular files AND directories), and installs
+    /// a verified base image into evictable Caches keyed by its SHA-256 digest.
     public func installCachedBaseImage(digest: String, from sourceURL: URL) async throws -> URL {
         let normalized = digest.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard LinuxImageCatalog.isValidSHA256Hex(normalized) else {
             throw RivetEnvironmentError.invalidImageDigest(digest: digest)
         }
 
+        let fm = FileManager.default
+        try fm.createDirectory(at: layout.cachedBasesDirectoryURL, withIntermediateDirectories: true)
+
         let destination = try SafePath.resolve(
             relativePath: normalized,
             inside: layout.cachedBasesDirectoryURL
         )
-        let fm = FileManager.default
         if fm.fileExists(atPath: destination.path) {
             return destination
         }
@@ -140,16 +143,52 @@ public actor CleanupTransactionCoordinator {
             )
         }
 
-        if !isDir.boolValue {
-            let verification = LinuxImageCatalog.verifyImageDigest(at: sourceURL, expected: normalized)
-            if case .blocked(let reason) = verification {
-                throw RivetEnvironmentError.imageVerificationFailed(reason: reason)
+        let stagingName = ".staging-\(UUID().uuidString.lowercased())"
+        let stagingURL = try SafePath.resolve(
+            relativePath: stagingName,
+            inside: layout.cachedBasesDirectoryURL
+        )
+        var movedToFinal = false
+        defer {
+            if !movedToFinal, fm.fileExists(atPath: stagingURL.path) {
+                try? fm.removeItem(at: stagingURL)
             }
         }
 
-        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        _ = try APFSStorageHelper.cloneOrCopy(from: sourceURL, to: destination)
-        return destination
+        _ = try APFSStorageHelper.cloneOrCopy(from: sourceURL, to: stagingURL)
+
+        let computedDigest: String
+        do {
+            if isDir.boolValue {
+                computedDigest = try StreamingHasher.sha256Hex(ofDirectoryAt: stagingURL)
+            } else {
+                computedDigest = try StreamingHasher.sha256Hex(ofFileAt: stagingURL)
+            }
+        } catch {
+            throw RivetEnvironmentError.imageVerificationFailed(
+                reason: "Unable to hash staged base image '\(sourceURL.lastPathComponent)': \(error.localizedDescription)"
+            )
+        }
+
+        guard computedDigest == normalized else {
+            throw RivetEnvironmentError.imageVerificationFailed(
+                reason: "SHA-256 digest mismatch for '\(sourceURL.lastPathComponent)': expected \(normalized), got \(computedDigest)."
+            )
+        }
+
+        do {
+            try fm.moveItem(at: stagingURL, to: destination)
+            movedToFinal = true
+            return destination
+        } catch {
+            if fm.fileExists(atPath: destination.path) {
+                return destination
+            }
+            throw RivetEnvironmentError.cleanupIOFailed(
+                stage: "base-image-atomic-install",
+                reason: error.localizedDescription
+            )
+        }
     }
 
     // MARK: - Host-Owned Lease Helpers

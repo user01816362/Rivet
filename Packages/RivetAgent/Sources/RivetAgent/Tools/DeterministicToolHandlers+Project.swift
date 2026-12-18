@@ -167,6 +167,77 @@ extension DeterministicToolExecutor {
         )
     }
 
+    func handleProjectMkdirOrMove(
+        arguments: [String: String],
+        context: ToolExecutionContext
+    ) throws -> ToolHandlerOutput {
+        struct OpPayload: Encodable {
+            let action: String
+            let sourcePath: String?
+            let targetPath: String
+        }
+        let action = arguments["action"] ?? "mkdir"
+        if action == "mkdir" {
+            let rel = arguments["relativePath"] ?? ""
+            guard !rel.isEmpty else {
+                throw RivetAgentError.invalidToolArguments(
+                    toolName: "project.mkdir_or_move",
+                    reason: "'relativePath' is required for action 'mkdir'."
+                )
+            }
+            let dirURL = try resolveWorkspacePath(rel, in: context.workspace)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            let payload = OpPayload(action: "mkdir", sourcePath: nil, targetPath: rel)
+            return ToolHandlerOutput(
+                summary: "Created directory '\(rel)'.",
+                structuredJSON: try Self.encodeJSON(payload),
+                evidenceCoordinates: []
+            )
+        } else {
+            let srcRel = arguments["sourcePath"] ?? ""
+            let dstRel = arguments["destinationPath"] ?? ""
+            guard !srcRel.isEmpty, !dstRel.isEmpty else {
+                throw RivetAgentError.invalidToolArguments(
+                    toolName: "project.mkdir_or_move",
+                    reason: "'sourcePath' and 'destinationPath' are required for action 'move'."
+                )
+            }
+            let srcURL = try resolveWorkspacePath(srcRel, in: context.workspace)
+            let dstURL = try resolveWorkspacePath(dstRel, in: context.workspace)
+            try FileManager.default.createDirectory(at: dstURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: srcURL, to: dstURL)
+            let payload = OpPayload(action: "move", sourcePath: srcRel, targetPath: dstRel)
+            return ToolHandlerOutput(
+                summary: "Moved '\(srcRel)' to '\(dstRel)'.",
+                structuredJSON: try Self.encodeJSON(payload),
+                evidenceCoordinates: []
+            )
+        }
+    }
+
+    func handleProjectDeleteFile(
+        arguments: [String: String],
+        context: ToolExecutionContext
+    ) throws -> ToolHandlerOutput {
+        struct DeletePayload: Encodable { let deletedPath: String }
+        let rel = arguments["relativePath"] ?? ""
+        let normalized = PermissionPolicyEngine.normalizeRelativePath(rel)
+        let protectedRoots = Set(WorkspaceFolder.allCases.map { $0.rawValue.lowercased() } + [".", "project.json"])
+        guard !normalized.isEmpty, !protectedRoots.contains(normalized.lowercased()) else {
+            throw RivetAgentError.invalidToolArguments(
+                toolName: "project.delete_file",
+                reason: "Cannot delete workspace root or canonical top-level folder '\(rel)'."
+            )
+        }
+        let targetURL = try resolveWorkspacePath(rel, in: context.workspace)
+        try FileManager.default.removeItem(at: targetURL)
+        return ToolHandlerOutput(
+            summary: "Deleted '\(rel)' from workspace.",
+            structuredJSON: try Self.encodeJSON(DeletePayload(deletedPath: rel)),
+            evidenceCoordinates: []
+        )
+    }
+
     // MARK: - Private Traversal Helpers
 
     private func collectWorkspaceEntries(

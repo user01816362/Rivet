@@ -318,6 +318,10 @@ public struct BuildComparisonReport: Codable, Hashable, Sendable {
     public let symbolDeltas: [SymbolDelta]
     public let entitlementDrift: [EntitlementDrift]
     public let warnings: [AnalysisWarning]
+    public let objcAPIDeltas: [ObjCAPIDelta]
+    public let swiftTypeDeltas: [SwiftTypeDelta]
+    public let plistDrift: [PlistDrift]
+    public let hardeningDeltas: [HardeningDelta]
 
     public init(
         baselineName: String,
@@ -334,7 +338,11 @@ public struct BuildComparisonReport: Codable, Hashable, Sendable {
         sectionDeltas: [SectionDelta],
         symbolDeltas: [SymbolDelta],
         entitlementDrift: [EntitlementDrift],
-        warnings: [AnalysisWarning]
+        warnings: [AnalysisWarning],
+        objcAPIDeltas: [ObjCAPIDelta] = [],
+        swiftTypeDeltas: [SwiftTypeDelta] = [],
+        plistDrift: [PlistDrift] = [],
+        hardeningDeltas: [HardeningDelta] = []
     ) {
         self.baselineName = baselineName
         self.candidateName = candidateName
@@ -351,5 +359,39 @@ public struct BuildComparisonReport: Codable, Hashable, Sendable {
         self.symbolDeltas = symbolDeltas
         self.entitlementDrift = entitlementDrift
         self.warnings = warnings
+        self.objcAPIDeltas = objcAPIDeltas
+        self.swiftTypeDeltas = swiftTypeDeltas
+        self.plistDrift = plistDrift
+        self.hardeningDeltas = hardeningDeltas
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case baselineName, candidateName, baselineDigest, candidateDigest, parserVersion
+        case sizeDelta, matchedBinaryPairs, ambiguousMatches, resourceDeltas
+        case architectureChanges, dependencyDeltas, sectionDeltas, symbolDeltas
+        case entitlementDrift, warnings, objcAPIDeltas, swiftTypeDeltas, plistDrift, hardeningDeltas
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.baselineName = try c.decode(String.self, forKey: .baselineName)
+        self.candidateName = try c.decode(String.self, forKey: .candidateName)
+        self.baselineDigest = try c.decode(String.self, forKey: .baselineDigest)
+        self.candidateDigest = try c.decode(String.self, forKey: .candidateDigest)
+        self.parserVersion = try c.decode(String.self, forKey: .parserVersion)
+        self.sizeDelta = try c.decode(SizeDeltaSummary.self, forKey: .sizeDelta)
+        self.matchedBinaryPairs = try c.decode(Int.self, forKey: .matchedBinaryPairs)
+        self.ambiguousMatches = try c.decode([AmbiguousBinaryMatch].self, forKey: .ambiguousMatches)
+        self.resourceDeltas = try c.decode([ResourceDelta].self, forKey: .resourceDeltas)
+        self.architectureChanges = try c.decode([ArchitectureChange].self, forKey: .architectureChanges)
+        self.dependencyDeltas = try c.decode([DependencyDelta].self, forKey: .dependencyDeltas)
+        self.sectionDeltas = try c.decode([SectionDelta].self, forKey: .sectionDeltas)
+        self.symbolDeltas = try c.decode([SymbolDelta].self, forKey: .symbolDeltas)
+        self.entitlementDrift = try c.decode([EntitlementDrift].self, forKey: .entitlementDrift)
+        self.warnings = try c.decode([AnalysisWarning].self, forKey: .warnings)
+        self.objcAPIDeltas = try c.decodeIfPresent([ObjCAPIDelta].self, forKey: .objcAPIDeltas) ?? []
+        self.swiftTypeDeltas = try c.decodeIfPresent([SwiftTypeDelta].self, forKey: .swiftTypeDeltas) ?? []
+        self.plistDrift = try c.decodeIfPresent([PlistDrift].self, forKey: .plistDrift) ?? []
+        self.hardeningDeltas = try c.decodeIfPresent([HardeningDelta].self, forKey: .hardeningDeltas) ?? []
     }
 }

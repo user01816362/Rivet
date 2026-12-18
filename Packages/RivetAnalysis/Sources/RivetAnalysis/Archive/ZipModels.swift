@@ -37,6 +37,7 @@ public struct ZipEntryRecord: Identifiable, Codable, Hashable, Sendable {
     public let isDirectory: Bool
     public let localHeaderOffset: UInt64
     public let externalAttributes: UInt32
+    public let generalPurposeFlags: UInt16
 
     public var isSymlink: Bool {
         let unixMode = (externalAttributes >> 16) & 0o170000
@@ -52,7 +53,8 @@ public struct ZipEntryRecord: Identifiable, Codable, Hashable, Sendable {
         isEncrypted: Bool,
         isDirectory: Bool,
         localHeaderOffset: UInt64,
-        externalAttributes: UInt32 = 0
+        externalAttributes: UInt32 = 0,
+        generalPurposeFlags: UInt16 = 0
     ) {
         self.path = path
         self.compressedSize = compressedSize
@@ -63,6 +65,26 @@ public struct ZipEntryRecord: Identifiable, Codable, Hashable, Sendable {
         self.isDirectory = isDirectory
         self.localHeaderOffset = localHeaderOffset
         self.externalAttributes = externalAttributes
+        self.generalPurposeFlags = generalPurposeFlags
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case path, compressedSize, uncompressedSize, compressionMethod, crc32
+        case isEncrypted, isDirectory, localHeaderOffset, externalAttributes, generalPurposeFlags
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.path = try c.decode(String.self, forKey: .path)
+        self.compressedSize = try c.decode(UInt64.self, forKey: .compressedSize)
+        self.uncompressedSize = try c.decode(UInt64.self, forKey: .uncompressedSize)
+        self.compressionMethod = try c.decode(UInt16.self, forKey: .compressionMethod)
+        self.crc32 = try c.decode(UInt32.self, forKey: .crc32)
+        self.isEncrypted = try c.decode(Bool.self, forKey: .isEncrypted)
+        self.isDirectory = try c.decode(Bool.self, forKey: .isDirectory)
+        self.localHeaderOffset = try c.decode(UInt64.self, forKey: .localHeaderOffset)
+        self.externalAttributes = try c.decodeIfPresent(UInt32.self, forKey: .externalAttributes) ?? 0
+        self.generalPurposeFlags = try c.decodeIfPresent(UInt16.self, forKey: .generalPurposeFlags) ?? 0
     }
 }
 
@@ -88,12 +110,19 @@ public struct ZipArchiveListing: Equatable, Hashable, Sendable {
 
 /// Internal bounded streaming raw-DEFLATE inflater and ZIP64 extra-field parser.
 enum ZipInflateHelper {
+    /// Minimum uncompressed entry size (1 MiB) before applying compression-ratio zip-bomb checks,
+    /// so legitimate small `.plist`/`.strings` files in real IPAs are never falsely rejected.
+    static let minBytesForRatioCheck: UInt64 = 1_048_576
+
     static func verifyCompressionRatio(
         path: String,
         compressed: UInt64,
         uncompressed: UInt64,
         limit: Double
     ) throws {
+        guard uncompressed >= minBytesForRatioCheck else {
+            return
+        }
         if compressed == 0 {
             throw RivetAnalysisError.zipCompressionRatioExceeded(
                 path: path,

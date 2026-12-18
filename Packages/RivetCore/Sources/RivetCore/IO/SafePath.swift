@@ -64,11 +64,18 @@ public enum SafePath {
             }
         }
 
-        // Prevent hidden dotfiles or leading dots like "..foo"
-        while cleaned.hasPrefix(".") {
-            cleaned.removeFirst()
+        // Prevent hidden dotfiles or leading dots/separators like ". _.foo" or "..foo"
+        let trimChars = CharacterSet(charactersIn: " _-")
+        while true {
+            let before = cleaned
+            while cleaned.hasPrefix(".") {
+                cleaned.removeFirst()
+            }
+            cleaned = cleaned.trimmingCharacters(in: trimChars)
+            if cleaned == before {
+                break
+            }
         }
-        cleaned = cleaned.trimmingCharacters(in: CharacterSet(charactersIn: " _-"))
 
         if cleaned.utf8.count > maxFilenameUTF8Bytes {
             cleaned = truncateFilenamePreservingExtension(cleaned, maxBytes: maxFilenameUTF8Bytes)

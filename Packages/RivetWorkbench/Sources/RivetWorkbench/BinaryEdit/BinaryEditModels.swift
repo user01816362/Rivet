@@ -1,25 +1,52 @@
 import Foundation
 
-/// A bounded hex/ASCII inspection page optionally paired with read-only ARM64 instruction summaries.
+/// A bounded hex/ASCII inspection page optionally paired with VM-address-aware ARM64 disassembly.
 public struct HexPage: Codable, Hashable, Sendable {
     public let offset: UInt64
     public let totalFileSize: UInt64
     public let bytes: Data
     public let formattedLines: [String]
     public let arm64Summary: [String]
+    public let baseVMAddress: UInt64?
+    public let structuredInstructions: [ARM64InstructionLine]
 
     public init(
         offset: UInt64,
         totalFileSize: UInt64,
         bytes: Data,
         formattedLines: [String],
-        arm64Summary: [String]
+        arm64Summary: [String],
+        baseVMAddress: UInt64? = nil,
+        structuredInstructions: [ARM64InstructionLine] = []
     ) {
         self.offset = offset
         self.totalFileSize = totalFileSize
         self.bytes = Data(bytes)
         self.formattedLines = formattedLines
         self.arm64Summary = arm64Summary
+        self.baseVMAddress = baseVMAddress
+        self.structuredInstructions = structuredInstructions
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case offset
+        case totalFileSize
+        case bytes
+        case formattedLines
+        case arm64Summary
+        case baseVMAddress
+        case structuredInstructions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.offset = try container.decode(UInt64.self, forKey: .offset)
+        self.totalFileSize = try container.decode(UInt64.self, forKey: .totalFileSize)
+        self.bytes = Data(try container.decode(Data.self, forKey: .bytes))
+        self.formattedLines = try container.decode([String].self, forKey: .formattedLines)
+        self.arm64Summary = try container.decode([String].self, forKey: .arm64Summary)
+        self.baseVMAddress = try container.decodeIfPresent(UInt64.self, forKey: .baseVMAddress)
+        self.structuredInstructions = try container.decodeIfPresent([ARM64InstructionLine].self, forKey: .structuredInstructions) ?? []
     }
 }
 

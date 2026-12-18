@@ -77,11 +77,16 @@ public struct EvidenceSearchPage: Equatable, Hashable, Sendable {
 
 /// Sanitizes arbitrary user/symbol queries into safe SQLite FTS5 `unicode61` match expressions.
 public enum FTS5QuerySanitizer {
+    /// Maximum unique tokens retained in a single FTS5 query so pasted stack traces
+    /// never exceed SQLite's expression tree depth limit.
+    public static let maxQueryTokens: Int = 24
+
     /// Extracts Unicode alphanumeric tokens matching `unicode61` tokenization,
-    /// safely quotes each token so FTS5 operators (`AND`, `OR`, `NOT`, `NEAR`, `:`, `$`, `*`)
-    /// never trigger SQLite syntax errors, and appends prefix matching (`*`).
+    /// deduplicates and caps them at `maxQueryTokens`, safely quotes each token so FTS5 operators
+    /// (`AND`, `OR`, `NOT`, `NEAR`, `:`, `$`, `*`) never trigger SQLite syntax errors,
+    /// and appends prefix matching (`*`).
     public static func sanitize(_ rawQuery: String) -> String {
-        let tokens = extractTokens(from: rawQuery)
+        let tokens = extractTokens(from: rawQuery, deduplicate: true, maxTokens: maxQueryTokens)
         guard !tokens.isEmpty else { return "" }
         return tokens
             .map { token in
@@ -92,21 +97,41 @@ public enum FTS5QuerySanitizer {
     }
 
     /// Extracts normalized alphanumeric tokens shared by both FTS5 sanitization and JSONL fallback.
-    public static func extractTokens(from rawQuery: String) -> [String] {
+    /// Defaults to deduplicating (case-insensitively) and capping at 24 tokens for query safety.
+    public static func extractTokens(
+        from rawQuery: String,
+        deduplicate: Bool = true,
+        maxTokens: Int? = maxQueryTokens
+    ) -> [String] {
         var tokens: [String] = []
+        var seen: Set<String> = []
         var current = String()
+
+        func flushCurrent() -> Bool {
+            guard !current.isEmpty else { return true }
+            let token = current
+            current.removeAll(keepingCapacity: true)
+            if deduplicate {
+                let key = token.lowercased()
+                guard seen.insert(key).inserted else { return true }
+            }
+            tokens.append(token)
+            if let limit = maxTokens, tokens.count >= limit {
+                return false
+            }
+            return true
+        }
 
         for scalar in rawQuery.unicodeScalars {
             if CharacterSet.alphanumerics.contains(scalar) {
                 current.unicodeScalars.append(scalar)
             } else if !current.isEmpty {
-                tokens.append(current)
-                current.removeAll(keepingCapacity: true)
+                if !flushCurrent() {
+                    return tokens
+                }
             }
         }
-        if !current.isEmpty {
-            tokens.append(current)
-        }
+        _ = flushCurrent()
         return tokens
     }
 }

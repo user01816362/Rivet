@@ -2,15 +2,13 @@ import CoreFoundation
 import Foundation
 import RivetCore
 
-/// Bounded extractors for Mach-O symbol tables, Objective-C/Swift metadata, `__cstring`s,
-/// and `LC_CODE_SIGNATURE` SuperBlobs/entitlements.
+/// Bounded extractors for Mach-O symbol tables, Objective-C/Swift metadata, and `__cstring`s.
 enum MachODetailExtractors {
     private static let maxSymbolsToParse = 100_000
     private static let maxStringTableBytes = 8 * 1024 * 1024
     private static let maxCStringSectionBytes = 256 * 1024
     private static let maxCStrings = 2_048
     private static let maxMetadataNames = 2_048
-    private static let maxCodeSignatureBytes = 4 * 1024 * 1024
 
     // MARK: - LC_SYMTAB Extraction
 
@@ -43,6 +41,15 @@ enum MachODetailExtractors {
         let nlistBytes = UInt64(countToRead) * 16
         let (symEnd, symOv) = symoff.addingReportingOverflow(nlistBytes)
         let boundedStrSize = min(strsize, UInt64(maxStringTableBytes))
+        if strsize > UInt64(maxStringTableBytes) {
+            warnings.append(
+                AnalysisWarning(
+                    code: "macho.strtab-truncated",
+                    relativePath: relativePath,
+                    message: "String table declares \(strsize) bytes; bounded inspection read first \(maxStringTableBytes) bytes."
+                )
+            )
+        }
         let (strEnd, strOv) = stroff.addingReportingOverflow(boundedStrSize)
 
         guard !symOv, !strOv, symEnd <= sliceSize, strEnd <= sliceSize else {
@@ -96,16 +103,19 @@ enum MachODetailExtractors {
                 ? orderedSections[Int(nSect) - 1].qualifiedName
                 : nil
 
+            let readable = MachOFormatHelpers.demangleReadableName(rawName)
+            let demangled = SymbolDemangler.demangle(rawName)
             results.append(
                 MachOSymbolRecord(
                     rawName: rawName,
-                    readableName: MachOFormatHelpers.demangleReadableName(rawName),
+                    readableName: readable,
                     sectionIndex: nSect,
                     sectionName: sectionName,
                     address: nValue,
                     isDefined: isDefined,
                     isExternal: isExternal,
-                    isDebugStab: isDebugStab
+                    isDebugStab: isDebugStab,
+                    demangledName: demangled == readable ? nil : demangled
                 )
             )
         }
@@ -131,13 +141,20 @@ enum MachODetailExtractors {
         var cstrings: [String] = []
 
         for section in allSections {
+            let clampedSize = min(section.size, sliceSize)
             switch section.sectionName {
             case "__objc_classlist":
-                objcClassListCount += Int(min(section.size / 8, UInt64(Int.max)))
+                let delta = Int(min(clampedSize / 8, UInt64(Int.max)))
+                let (next, ov) = objcClassListCount.addingReportingOverflow(delta)
+                objcClassListCount = ov ? Int.max : next
             case "__objc_protolist":
-                objcProtocolListCount += Int(min(section.size / 8, UInt64(Int.max)))
+                let delta = Int(min(clampedSize / 8, UInt64(Int.max)))
+                let (next, ov) = objcProtocolListCount.addingReportingOverflow(delta)
+                objcProtocolListCount = ov ? Int.max : next
             case "__swift5_types":
-                swiftTypeCount += Int(min(section.size / 4, UInt64(Int.max)))
+                let delta = Int(min(clampedSize / 4, UInt64(Int.max)))
+                let (next, ov) = swiftTypeCount.addingReportingOverflow(delta)
+                swiftTypeCount = ov ? Int.max : next
             case "__objc_classname" where !isEncrypted:
                 objcClassNames.append(contentsOf: readNullTerminatedStrings(
                     source: source,
@@ -228,114 +245,7 @@ enum MachODetailExtractors {
         return strings
     }
 
-    // MARK: - LC_CODE_SIGNATURE SuperBlob & Entitlements
-
-    static func extractCodeSignature(
-        source: MachOByteSource,
-        sliceOffset: UInt64,
-        sliceSize: UInt64,
-        dataOffset: UInt64,
-        dataSize: UInt64,
-        relativePath: String,
-        warnings: inout [AnalysisWarning]
-    ) -> MachOCodeSignatureInfo? {
-        guard dataSize >= 12 else { return nil }
-        let boundedSize = min(dataSize, UInt64(maxCodeSignatureBytes))
-        let (sigEnd, ov) = dataOffset.addingReportingOverflow(boundedSize)
-        guard !ov, sigEnd <= sliceSize else {
-            warnings.append(
-                AnalysisWarning(
-                    code: "macho.codesig-out-of-bounds",
-                    relativePath: relativePath,
-                    message: "LC_CODE_SIGNATURE region falls outside slice bounds."
-                )
-            )
-            return nil
-        }
-
-        guard let sigData = try? source.readSlice(
-            sliceOffset: sliceOffset,
-            sliceSize: sliceSize,
-            relativeOffset: dataOffset,
-            count: Int(boundedSize)
-        ) else {
-            return nil
-        }
-
-        guard sigData.rivetReadUInt32(at: 0, bigEndian: true) == 0xFADE_0CC0,
-              let blobCount = sigData.rivetReadUInt32(at: 8, bigEndian: true) else {
-            return MachOCodeSignatureInfo(
-                dataOffset: dataOffset,
-                dataSize: dataSize,
-                isSigned: false,
-                isAdHoc: false,
-                hasEntitlementsXML: false,
-                hasEntitlementsDER: false,
-                entitlements: [:],
-                codeDirectoryIdentifier: nil
-            )
-        }
-
-        let safeCount = Int(min(blobCount, 64))
-        var isSigned = false
-        var isAdHoc = false
-        var hasEntitlementsXML = false
-        var hasEntitlementsDER = false
-        var entitlements: [String: String] = [:]
-        var codeDirIdentifier: String?
-
-        for idx in 0..<safeCount {
-            let indexPos = 12 + idx * 8
-            guard let blobOffset = sigData.rivetReadUInt32(at: indexPos + 4, bigEndian: true) else { break }
-            let bOff = Int(blobOffset)
-            guard bOff >= 0,
-                  bOff + 8 <= sigData.count,
-                  let blobMagic = sigData.rivetReadUInt32(at: bOff, bigEndian: true),
-                  let blobLength = sigData.rivetReadUInt32(at: bOff + 4, bigEndian: true),
-                  blobLength >= 8 else {
-                continue
-            }
-            let (blobEnd, endOv) = bOff.addingReportingOverflow(Int(blobLength))
-            guard !endOv, blobEnd <= sigData.count else { continue }
-
-            switch blobMagic {
-            case 0xFADE_0C02:
-                isSigned = true
-                if blobLength >= 24 {
-                    let csFlags = sigData.rivetReadUInt32(at: bOff + 12, bigEndian: true) ?? 0
-                    if (csFlags & 0x0002) != 0 { isAdHoc = true }
-                    let identOff = Int(sigData.rivetReadUInt32(at: bOff + 20, bigEndian: true) ?? 0)
-                    if identOff > 0, identOff < Int(blobLength) {
-                        codeDirIdentifier = sigData.rivetReadCString(
-                            at: bOff + identOff,
-                            maxLength: Int(blobLength) - identOff
-                        )
-                    }
-                }
-            case 0xFADE_7171:
-                hasEntitlementsXML = true
-                let xmlLen = Int(blobLength) - 8
-                if let xmlData = sigData.rivetSlice(offset: bOff + 8, count: xmlLen) {
-                    entitlements = flattenPlistToStrings(xmlData)
-                }
-            case 0xFADE_7172:
-                hasEntitlementsDER = true
-            default:
-                break
-            }
-        }
-
-        return MachOCodeSignatureInfo(
-            dataOffset: dataOffset,
-            dataSize: dataSize,
-            isSigned: isSigned,
-            isAdHoc: isAdHoc,
-            hasEntitlementsXML: hasEntitlementsXML,
-            hasEntitlementsDER: hasEntitlementsDER,
-            entitlements: entitlements,
-            codeDirectoryIdentifier: codeDirIdentifier
-        )
-    }
+    // MARK: - Property List Flattening
 
     static func flattenPlistToStrings(_ data: Data) -> [String: String] {
         guard let obj = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),

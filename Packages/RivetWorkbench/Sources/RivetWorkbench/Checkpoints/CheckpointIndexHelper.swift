@@ -2,8 +2,78 @@ import Darwin
 import Foundation
 import RivetCore
 
-/// Internal persistence, ordering, pruning, and tree-counting helpers for `CheckpointStore`.
+/// Process-wide per-project lock and sequence coordinator preventing concurrent `index.json`
+/// read-modify-write races or colliding sequence numbers across `CheckpointStore` instances.
+private final class CheckpointLockCoordinator: @unchecked Sendable {
+    static let shared = CheckpointLockCoordinator()
+
+    private let tableLock = NSLock()
+    private var locksByProjectPath: [String: NSLock] = [:]
+    private var lastIssuedSequenceByProjectPath: [String: Int] = [:]
+
+    func projectLock(for projectDir: URL) -> NSLock {
+        let key = projectDir.standardizedFileURL.path
+        tableLock.lock()
+        defer { tableLock.unlock() }
+        if let existing = locksByProjectPath[key] {
+            return existing
+        }
+        let created = NSLock()
+        locksByProjectPath[key] = created
+        return created
+    }
+
+    func reserveNextSequence(for projectDir: URL, highestOnDisk: Int) -> Int {
+        let key = projectDir.standardizedFileURL.path
+        tableLock.lock()
+        defer { tableLock.unlock() }
+        let baseline = max(highestOnDisk, lastIssuedSequenceByProjectPath[key] ?? 0)
+        let next = baseline + 1
+        lastIssuedSequenceByProjectPath[key] = next
+        return next
+    }
+}
+
+/// Internal persistence, lock coordination, ordering, pruning, and tree-counting helpers for `CheckpointStore`.
 enum CheckpointIndexHelper {
+    /// Serializes `index.json` reads and read-modify-write transactions for `projectDir`
+    /// using both an in-process per-directory `NSLock` and an advisory POSIX `flock(2)`.
+    static func withProjectIndexLock<T>(
+        in projectDir: URL,
+        _ body: () throws -> T
+    ) throws -> T {
+        let lock = CheckpointLockCoordinator.shared.projectLock(for: projectDir)
+        lock.lock()
+        defer { lock.unlock() }
+
+        let lockFileURL = projectDir.appendingPathComponent(".index.lock", isDirectory: false)
+        let fd = lockFileURL.path.withCString { cPath in
+            Darwin.open(cPath, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(0o600))
+        }
+        if fd >= 0 {
+            _ = Darwin.flock(fd, LOCK_EX)
+        }
+        defer {
+            if fd >= 0 {
+                _ = Darwin.flock(fd, LOCK_UN)
+                Darwin.close(fd)
+            }
+        }
+        return try body()
+    }
+
+    /// Reserves a strictly increasing sequence number for `projectDir` while holding the project lock.
+    static func reserveSequenceNumber(in projectDir: URL) throws -> Int {
+        try withProjectIndexLock(in: projectDir) {
+            let records = loadIndex(in: projectDir)
+            let highest = records.compactMap { parseSequenceNumber(from: $0.snapshotFolderName) }.max() ?? 0
+            return CheckpointLockCoordinator.shared.reserveNextSequence(
+                for: projectDir,
+                highestOnDisk: highest
+            )
+        }
+    }
+
     static func countRegularFiles(at directory: URL) -> Int {
         var count = 0
         countFilesRecursive(at: directory, count: &count)

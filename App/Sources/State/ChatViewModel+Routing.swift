@@ -3,13 +3,13 @@ import RivetAgent
 import RivetAnalysis
 import RivetChat
 import RivetCore
+import RivetEnvironment
 
 extension ChatViewModel {
     // MARK: - Prompt Dispatch & Queued Follow-Ups
 
-    /// Sends the current `composerText` (or queues it if a turn/job is already active).
-    /// Executes real deterministic offline analysis, comparison, search, checkpoint, diff, restore,
-    /// and report workflows even when `aiEnabled == false` or no remote API key is configured.
+    /// Sends `composerText` (or queues it if a turn/job is already active), routing every prompt
+    /// through `AgentTurnOrchestrator` + `LiveRivetAppControlBridge` with strict policy enforcement.
     func sendPrompt(
         workspace: WorkspaceStore,
         activity: ActivityViewModel,
@@ -55,14 +55,20 @@ extension ChatViewModel {
         inspector: InspectorViewModel,
         aiEnabled: Bool
     ) async {
-        let userAttachments = buildAttachments(from: attachedPaths, in: workspace)
-        let combinedText: String
-        if let excerpt = selectedContextExcerpt,
-           !excerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            combinedText = "\(prompt)\n\n> Selected context:\n> \(excerpt)"
-        } else {
-            combinedText = prompt
-        }
+        let capturedPaths = attachedPaths
+        let capturedChips = contextChips
+        let capturedExcerpt = selectedContextExcerpt
+        let activeLayout = workspace.activeLayout()
+
+        let userAttachments = await Task.detached(priority: .userInitiated) {
+            Self.buildAttachments(from: capturedPaths, layout: activeLayout)
+        }.value
+
+        let combinedText = Self.composePromptText(
+            prompt: prompt,
+            chips: capturedChips,
+            excerpt: capturedExcerpt
+        )
 
         let userMsg = ChatMessage(
             id: UUID().uuidString.lowercased(),
@@ -75,6 +81,7 @@ extension ChatViewModel {
         )
         pendingBranchParentID = nil
         attachedPaths = []
+        contextChips = []
         selectedContextExcerpt = nil
         messages.append(userMsg)
         scrollAnchorMessageID = userMsg.id
@@ -82,232 +89,330 @@ extension ChatViewModel {
         recomputeContextBudget()
         persistSession()
 
-        let lower = prompt.lowercased()
-        if lower.contains("compare") || lower.contains("bigger") || lower.contains("grew")
-            || lower.contains("grow") || lower.contains("atlas") || lower.contains("مقارن") || lower.contains("كبر") {
-            await runAtlasAcceptanceScenario(workspace: workspace, activity: activity, inspector: inspector)
-        } else if lower.contains("restore") || lower.contains("revert") || lower.contains("استعادة") {
-            await restoreLastCheckpoint(workspace: workspace, inspector: inspector)
-        } else if lower.contains("apply fix") || lower.contains("try a fix") || lower.contains("patch source") {
-            await applyProposedAtlasFix(workspace: workspace, inspector: inspector)
-        } else if lower.contains("export") || lower.contains("report") || lower.contains("تقرير") {
-            await handleExportIntent(workspace: workspace)
-        } else if lower.contains("checkpoint") || lower.contains("نقطة") {
-            await inspector.createCheckpoint(label: "Chat Checkpoint")
-            await streamAndCommitReply(
-                markdown: inspector.lastStatusMessage ?? "Created verified checkpoint of `Source/`.",
-                cards: []
+        // When AI is OFF, handle specialized deterministic workflows with strict PermissionPolicyEngine gates
+        // and route all other requests through AgentTurnOrchestrator's offline DeterministicToolExecutor.
+        if !aiEnabled {
+            let handled = await dispatchOfflineWorkflowIfMatched(
+                prompt: prompt,
+                workspace: workspace,
+                activity: activity,
+                inspector: inspector
             )
-        } else if lower.contains("search ") || lower.contains("find ") || lower.contains("symbol") || lower.contains("بحث") {
-            await handleSearchIntent(prompt: prompt, workspace: workspace, inspector: inspector)
-        } else {
-            await handleGeneralOfflineSummary(workspace: workspace, aiEnabled: aiEnabled)
+            if handled { return }
         }
-    }
 
-    /// Streams markdown incrementally through `IncrementalMarkdownState` into `liveStreamingMarkdown`
-    /// and `liveStreamingBlocks`, honoring cooperative cancellation from `stopGeneration`.
-    func streamAndCommitReply(markdown: String, cards: [ChatInlineCard]) async {
-        activeGenerationTask?.cancel()
-        isGenerating = true
-        liveStreamingMarkdown = ""
-        liveStreamingBlocks = []
-
-        let utf8Bytes = Array(markdown.utf8)
-        let chunkSize = max(96, utf8Bytes.count / 10)
-
-        let streamTask = Task<String?, Never> { @MainActor in
-            var parserState = IncrementalMarkdownState()
-            var offset = 0
-            while offset < utf8Bytes.count {
-                if Task.isCancelled || !self.isGenerating {
-                    return nil
-                }
-                let end = min(utf8Bytes.count, offset + chunkSize)
-                parserState.append(utf8Bytes: Data(utf8Bytes[offset..<end]))
-                self.liveStreamingMarkdown = parserState.source
-                self.liveStreamingBlocks = parserState.blocks
-                offset = end
-                try? await Task.sleep(for: .milliseconds(16))
-            }
-            if Task.isCancelled || !self.isGenerating {
-                return nil
-            }
-            parserState.finish()
-            self.liveStreamingMarkdown = parserState.source
-            self.liveStreamingBlocks = parserState.blocks
-            return parserState.source
-        }
-        activeGenerationTask = streamTask
-        let completedText = await streamTask.value
-        activeGenerationTask = nil
-
-        guard let finalText = completedText, isGenerating else { return }
-
-        let assistantMsg = ChatMessage(
-            id: UUID().uuidString.lowercased(),
-            role: .assistant,
-            text: finalText,
-            createdAt: Date(),
-            inlineCards: cards,
-            turnIndex: messages.count
+        await runOrchestratorTurn(
+            prompt: combinedText,
+            aiEnabled: aiEnabled,
+            workspace: workspace,
+            activity: activity,
+            inspector: inspector
         )
-        messages.append(assistantMsg)
-        scrollAnchorMessageID = assistantMsg.id
-        liveStreamingMarkdown = ""
-        liveStreamingBlocks = []
-        isGenerating = false
-        totalOutputTokensAccumulated += contextEngine.estimateTokens(for: assistantMsg.text)
-        recomputeContextBudget()
-        persistSession()
     }
 
-    // MARK: - Shared Helpers
+    // MARK: - Live AgentTurnOrchestrator Execution (All 3 Routes)
 
-    func resolveOriginalPair(
-        in workspace: WorkspaceStore
-    ) -> (baseline: OriginalArtifactRecord?, candidate: OriginalArtifactRecord?) {
-        let base = workspace.activeProject?.activeBaselineDigest.flatMap { digest in
-            workspace.originals.first { $0.digest == digest }
-        }
-        let cand = workspace.activeProject?.activeCandidateDigest.flatMap { digest in
-            workspace.originals.first { $0.digest == digest }
-        }
-        if let base, let cand, base.digest != cand.digest {
-            return (base, cand)
-        }
-        if workspace.originals.count >= 2 {
-            return (workspace.originals[0], workspace.originals[1])
-        }
-        return (base ?? workspace.originals.first, nil)
-    }
-
-    func recordJournalFact(category: TaskFactCategory, summary: String, evidenceIDs: [String]) {
-        let fact = TaskFactRecord(
-            id: UUID().uuidString.lowercased(),
-            category: category,
-            summary: summary,
-            evidenceIDs: evidenceIDs,
-            recordedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
-        )
-        journalFacts.append(fact)
-    }
-
-    func signedBytes(_ delta: Int64) -> String {
-        delta >= 0 ? "+\(delta) B" : "\(delta) B"
-    }
-
-    // MARK: - Private Command Handlers
-
-    private func handleExportIntent(workspace: WorkspaceStore) async {
-        do {
-            let bundle = try await workspace.exportCurrentReport()
-            let card = ChatInlineCard(
-                id: "export-\(bundle.directoryURL.lastPathComponent)",
-                kind: .taskReceipt,
-                title: "Evidence Report Exported",
-                summary: "report.md · evidence.jsonl · manifest.json",
-                relativePath: bundle.directoryURL.path
-            )
-            await streamAndCommitReply(
-                markdown: "Exported reproducible report bundle to `\(bundle.directoryURL.lastPathComponent)` with `report.md`, `evidence.jsonl`, and `manifest.json`.",
-                cards: [card]
-            )
-        } catch {
-            lastFailedPrompt = "Export report"
-            await streamAndCommitReply(markdown: "Report export failed: \(error.localizedDescription)", cards: [])
-        }
-    }
-
-    private func handleSearchIntent(
+    func runOrchestratorTurn(
         prompt: String,
+        aiEnabled: Bool,
         workspace: WorkspaceStore,
+        activity: ActivityViewModel,
         inspector: InspectorViewModel
     ) async {
-        let digest = workspace.activeProject?.activeCandidateDigest
-            ?? workspace.activeProject?.activeBaselineDigest
-            ?? workspace.originals.last?.digest
-        guard let digest else {
-            await streamAndCommitReply(markdown: "Import an artifact first to search indexed evidence.", cards: [])
+        guard let layout = workspace.activeLayout() else {
+            lastError = "No active workspace selected."
             return
         }
-        let cleaned = prompt
-            .replacingOccurrences(of: "search ", with: "", options: .caseInsensitive)
-            .replacingOccurrences(of: "find ", with: "", options: .caseInsensitive)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        inspector.evidenceSearchQuery = cleaned
-        await inspector.searchEvidence(artifactDigest: digest, useScopeFilter: false)
 
-        if inspector.evidenceSearchResults.isEmpty {
+        let deployment = selectedDeployment()
+        let networkOptOut = workspace.activeProject?.networkOptOut ?? false
+        let isLoopbackBYOK = Self.isLoopbackURL(deployment.endpointURL)
+
+        // 1. Enforce Project Network Opt-Out before any cloud call
+        if aiEnabled && !deployment.isLocal && !isLoopbackBYOK && networkOptOut {
             await streamAndCommitReply(
-                markdown: "No indexed evidence matched `\(cleaned)` in artifact `\(digest.prefix(12))`.",
+                markdown: "### Offline Mode Active (Project Network Opt-Out)\n\nRemote provider `\(deployment.exactModel)` is blocked because **Project Network Opt-Out** is enabled. Switch to **Apple On-Device**, turn **AI Off** for deterministic offline tools, or disable Network Opt-Out in project settings.",
                 cards: []
             )
             return
         }
 
-        let topLines = inspector.evidenceSearchResults.prefix(8).map { record in
-            "- **\(record.title)** (`\(record.scope.rawValue)`) — `\(record.coordinate.relativePath)`"
-        }.joined(separator: "\n")
-        let fallbackNote = inspector.evidenceUsedFallback ? " (streaming JSONL fallback)" : " (SQLite FTS5)"
-        await streamAndCommitReply(
-            markdown: "Found **\(inspector.evidenceTotalMatches)** match(es)\(fallbackNote) for `\(cleaned)`:\n\n\(topLines)",
-            cards: []
+        // 2. Load Keychain API key off @MainActor & request explicit host approval for remote cloud upload
+        var apiKey: String?
+        var uploadConfirmed = false
+        if aiEnabled && deployment.provider != .appleOnDevice {
+            apiKey = await loadAPIKeyOffMain(for: deployment.provider)
+            if !isLoopbackBYOK {
+                guard let apiKey, !apiKey.isEmpty else {
+                    await streamAndCommitReply(
+                        markdown: "### Provider Credential Required\n\nNo Keychain API key is stored for **\(deployment.provider.rawValue)** (`\(deployment.exactModel)`). Configure your API key in **Settings → Providers & Keychain Setup**, or switch to **Apple On-Device** / **AI Off**.",
+                        cards: []
+                    )
+                    return
+                }
+                let hostName = deployment.endpointURL?.host() ?? deployment.provider.rawValue
+                let promptReq = PendingApprovalPrompt(
+                    toolName: "chat.remote_upload",
+                    reason: "Sending secret-redacted workspace context (~est. \(usageSnapshot.activeContextTokens) tok) to remote host '\(hostName)' (\(deployment.exactModel)). Originals/ are never uploaded.",
+                    expandedAction: "Approve remote request to \(hostName)",
+                    mode: selectedMode
+                )
+                let approved = await activity.requestApproval(for: promptReq)
+                guard approved else {
+                    await streamAndCommitReply(
+                        markdown: "Remote request to `\(hostName)` was cancelled before any data left your device.",
+                        cards: []
+                    )
+                    return
+                }
+                uploadConfirmed = true
+            } else {
+                uploadConfirmed = true
+            }
+        }
+
+        // 3. Persist durable task BEFORE running turn
+        let taskID = "turn-\(UUID().uuidString.lowercased().prefix(8))"
+        let scope = TaskAuthorizationScope(
+            taskID: taskID,
+            projectID: layout.projectID,
+            mode: selectedMode,
+            allowNetwork: !networkOptOut && selectedMode != .inspect
+        )
+        let taskStore = activity.currentTaskStore()
+        if let taskStore {
+            let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+            let taskRecord = DurableAgentTask(
+                id: taskID,
+                projectID: layout.projectID,
+                title: String(prompt.prefix(64)),
+                goalPrompt: prompt,
+                mode: selectedMode,
+                status: .running,
+                authorizationScope: scope,
+                createdAt: now,
+                updatedAt: now
+            )
+            _ = try? await taskStore.persistBeforeExecution(taskRecord)
+            await activity.refreshTasks()
+        }
+
+        let execContext = ToolExecutionContext(
+            workspace: layout,
+            taskID: taskID,
+            scope: scope,
+            projectNetworkOptOut: networkOptOut,
+            installedSDKs: inspector.installedSDKs,
+            hasLocalCompilerToolchain: false,
+            terminalManager: inspector.terminalManager,
+            taskStore: taskStore,
+            sdkManager: inspector.sdkManager,
+            cleanupCoordinator: inspector.cleanupCoordinator,
+            appBridge: appBridge,
+            activeBackend: inspector.latestEnvPlan?.selectedBackend ?? .nativeIOSWorkspace
+        )
+
+        let turnRequest = AgentTurnRequest(
+            prompt: prompt,
+            aiEnabled: aiEnabled,
+            deployment: deployment,
+            apiKey: apiKey,
+            transcript: ChatTranscriptStore(conversationID: layout.projectID, messages: messages),
+            journal: TaskJournalStore(conversationID: layout.projectID, facts: journalFacts),
+            reasoningEffort: selectedEffort,
+            previousProvider: previousTurnProvider,
+            uploadConfirmed: uploadConfirmed,
+            priorConversationInputTokens: totalInputTokensAccumulated,
+            priorConversationOutputTokens: totalOutputTokensAccumulated
+        )
+
+        let cancellation = AgentTurnCancellationController()
+        activeTurnCancellation = cancellation
+        isGenerating = true
+        isJobRunning = true
+        liveStreamingMarkdown = ""
+        liveStreamingBlocks = []
+        liveToolActivityNote = nil
+        lastError = nil
+
+        activity.registerActiveJobCancellation {
+            Task { await cancellation.stopJob() }
+        }
+
+        let streamAccum = StreamingMarkdownAccumulator()
+        let result = await orchestrator.runTurn(
+            request: turnRequest,
+            context: execContext,
+            cancellation: cancellation
+        ) { [weak self] update in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch update {
+                case .textDelta(let delta):
+                    let (source, blocks) = streamAccum.appendDelta(delta)
+                    self.liveStreamingMarkdown = source
+                    self.liveStreamingBlocks = blocks
+                case .textSnapshot(let snapshot):
+                    let (source, blocks) = streamAccum.replaceSnapshot(snapshot)
+                    self.liveStreamingMarkdown = source
+                    self.liveStreamingBlocks = blocks
+                case .reasoningSummaryDelta:
+                    break
+                case .toolStarted(_, let toolName):
+                    self.liveToolActivityNote = "Running \(toolName)…"
+                case .toolCompleted(_, let receipt):
+                    self.liveToolActivityNote = receipt.succeeded
+                        ? "Verified \(receipt.toolName)"
+                        : "Blocked/Failed \(receipt.toolName)"
+                case .approvalRequested(let req):
+                    self.liveToolActivityNote = "Approval needed: \(req.toolName)"
+                case .approvalResolved(_, let approved):
+                    self.liveToolActivityNote = approved ? "Approved — continuing…" : "Denied by user"
+                }
+            }
+        }
+
+        activity.registerActiveJobCancellation(nil)
+        activeTurnCancellation = nil
+        isGenerating = false
+        isJobRunning = false
+        liveStreamingMarkdown = ""
+        liveStreamingBlocks = []
+        liveToolActivityNote = nil
+
+        await commitOrchestratorResult(
+            result,
+            taskID: taskID,
+            deployment: deployment,
+            taskStore: taskStore,
+            activity: activity
         )
     }
 
-    private func handleGeneralOfflineSummary(
+    // MARK: - Policy-Gated Offline Workflow Dispatch (ZERO Inspect Bypass)
+
+    private func dispatchOfflineWorkflowIfMatched(
+        prompt: String,
         workspace: WorkspaceStore,
-        aiEnabled: Bool
-    ) async {
-        let projectName = workspace.activeProject?.name ?? "Workspace"
-        let origSummary = workspace.originals.map { "`\($0.originalFilename)` (\($0.digest.prefix(10)))" }.joined(separator: ", ")
-        let providerNote: String
-        if !aiEnabled {
-            providerNote = "AI is currently **OFF** — deterministic offline inspection, comparison, search, checkpointing, hex patching, and report export remain fully active."
-        } else if workspace.activeProject?.networkOptOut == true {
-            providerNote = "Project **Network Opt-Out** is enabled; remote cloud providers are blocked and all analysis stays offline."
-        } else if selectedProvider == .appleOnDevice {
-            switch localModelStatus {
-            case .available(let desc):
-                providerNote = "Selected provider: **\(desc)**."
-            case .unavailable(let reason, _):
-                providerNote = "On-device model status: \(reason) Deterministic local tools remain ready."
-            }
-        } else if apiKeyStatusByProvider[selectedProvider] == true {
-            providerNote = "Selected provider `\(selectedDeployment().exactModel)` has a Keychain key configured; explicit redacted context preview precedes any remote upload."
-        } else {
-            providerNote = "No Keychain API key is configured for `\(selectedProvider.rawValue)`; deterministic offline tools remain ready."
+        activity: ActivityViewModel,
+        inspector: InspectorViewModel
+    ) async -> Bool {
+        let lower = prompt.lowercased()
+
+        if (lower.contains("compare") || lower.contains("bigger") || lower.contains("grew")
+            || lower.contains("grow") || lower.contains("atlas") || lower.contains("مقارن") || lower.contains("كبر")),
+           workspace.originals.count >= 2 {
+            await runAtlasAcceptanceScenario(workspace: workspace, activity: activity, inspector: inspector)
+            return true
         }
 
-        let markdown = """
-        ### \(projectName) — Local Workspace Status
-        - **Mode:** `\(selectedMode.displayName)`
-        - **Originals:** \(origSummary.isEmpty ? "None imported yet" : origSummary)
-        - **Indexed Files:** \(workspace.projectFiles.count)
-        - **Provider:** \(providerNote)
+        if lower.contains("apply fix") || lower.contains("try a fix") || lower.contains("patch source") {
+            let allowed = await evaluateMutatingWorkflowPolicy(
+                toolName: "workbench.apply_source_edit",
+                arguments: [
+                    "relativePath": "Source/Sources/AtlasCore/AtlasConfig.swift",
+                    "newContent": "embedDebugSymbolsBlob = false"
+                ],
+                workspace: workspace,
+                activity: activity
+            )
+            if allowed {
+                await applyProposedAtlasFix(workspace: workspace, inspector: inspector)
+            }
+            return true
+        }
 
-        Try asking: **"Compare my last two builds of Atlas. Why did the exported library get bigger?"**, **"Search DebugSymbolsBlob"**, **"Create checkpoint"**, or **"Export report"**.
-        """
-        await streamAndCommitReply(markdown: markdown, cards: [])
+        if lower.contains("restore") || lower.contains("revert") || lower.contains("استعادة") {
+            let allowed = await evaluateMutatingWorkflowPolicy(
+                toolName: "workbench.restore_checkpoint",
+                arguments: ["checkpointID": inspector.checkpoints.first?.id ?? "latest"],
+                workspace: workspace,
+                activity: activity
+            )
+            if allowed {
+                await restoreLastCheckpoint(workspace: workspace, inspector: inspector)
+            }
+            return true
+        }
+
+        if lower.contains("create checkpoint") || lower.contains("نقطة") {
+            let allowed = await evaluateMutatingWorkflowPolicy(
+                toolName: "workbench.create_checkpoint",
+                arguments: ["label": "Chat Checkpoint"],
+                workspace: workspace,
+                activity: activity
+            )
+            if allowed {
+                await inspector.createCheckpoint(label: "Chat Checkpoint")
+                await streamAndCommitReply(
+                    markdown: inspector.lastStatusMessage ?? "Created verified checkpoint of `Source/`.",
+                    cards: []
+                )
+            }
+            return true
+        }
+
+        if lower.contains("export") && lower.contains("report") || lower.contains("تقرير") {
+            await handleExportIntent(workspace: workspace)
+            return true
+        }
+
+        if lower.contains("search ") || lower.contains("find ") || lower.contains("بحث") {
+            await handleSearchIntent(prompt: prompt, workspace: workspace, inspector: inspector)
+            return true
+        }
+
+        return false
     }
 
-    private func buildAttachments(from paths: [String], in workspace: WorkspaceStore) -> [ChatAttachment] {
-        guard let layout = workspace.activeLayout() else { return [] }
-        return paths.compactMap { relPath in
-            guard let url = try? SafePath.resolve(relativePath: relPath, inside: layout.rootURL) else { return nil }
-            let size = (try? BoundedFileReader(url: url).fileSize) ?? 0
-            let name = (relPath as NSString).lastPathComponent
-            let kind: AttachmentKind = name.hasSuffix(".swift") || name.hasSuffix(".c") || name.hasSuffix(".h")
-                ? .sourceFile
-                : .other
-            return ChatAttachment(
-                id: UUID().uuidString.lowercased(),
-                filename: name,
-                kind: kind,
-                byteCount: Int(min(size, UInt64(Int.max))),
-                textPreview: relPath
+    private func evaluateMutatingWorkflowPolicy(
+        toolName: String,
+        arguments: [String: String],
+        workspace: WorkspaceStore,
+        activity: ActivityViewModel
+    ) async -> Bool {
+        guard let layout = workspace.activeLayout(),
+              let tool = orchestrator.executor.registry.tool(named: toolName) else {
+            return false
+        }
+        let scope = TaskAuthorizationScope(
+            taskID: "workflow-gate-\(UUID().uuidString.lowercased().prefix(8))",
+            projectID: layout.projectID,
+            mode: selectedMode,
+            allowNetwork: false
+        )
+        let decision = PermissionPolicyEngine.evaluate(
+            tool: tool,
+            arguments: arguments,
+            scope: scope,
+            projectNetworkOptOut: workspace.activeProject?.networkOptOut ?? false
+        )
+
+        switch decision {
+        case .allowed:
+            return true
+        case .requiresUserApproval(let reason, let expandedAction):
+            let approved = await activity.requestApproval(
+                for: PendingApprovalPrompt(
+                    toolName: tool.name,
+                    reason: reason,
+                    expandedAction: expandedAction,
+                    mode: selectedMode
+                )
             )
+            if !approved {
+                await streamAndCommitReply(
+                    markdown: "Action `\(tool.name)` was denied by user approval prompt. No workspace files were modified.",
+                    cards: []
+                )
+            }
+            return approved
+        case .denied(let err):
+            await streamAndCommitReply(
+                markdown: "### Blocked by \(selectedMode.displayName) Mode Policy (`\(err.code)`)\n\n\(err.message)\n\n\(err.nextAction ?? "")",
+                cards: []
+            )
+            return false
         }
     }
 }

@@ -85,15 +85,32 @@ struct AtlasFixtureBuilderTests {
         return uncompressed
     }
 
-    @Test("MinimalZipBuilder CRC-32 and raw deflate/inflate round-trip accurately")
+    @Test("MinimalZipBuilder CRC-32, incremental crc32Update, and exact-cap rawInflate round-trip accurately")
     func crc32AndRawDeflateRoundTrip() throws {
         #expect(MinimalZipBuilder.crc32(Data("123456789".utf8)) == 0xCBF4_3926)
+
+        // Incremental crc32Update matches one-shot crc32 across chunks and non-zero Data slices
+        let fullBytes = Data("123456789".utf8)
+        let partA = fullBytes[0..<4]
+        let partB = fullBytes[4..<9]
+        #expect(partB.startIndex == 4)
+        var running: UInt32 = 0
+        running = MinimalZipBuilder.crc32Update(running, data: partA)
+        running = MinimalZipBuilder.crc32Update(running, data: partB)
+        #expect(running == 0xCBF4_3926)
 
         let original = Data(repeating: 0x41, count: 4096) + Data("Atlas-End-Marker".utf8)
         let compressed = try MinimalZipBuilder.rawDeflate(original)
         #expect(compressed.count < original.count)
+
+        // Exact maxOutputBytes succeeds cleanly
         let inflated = try MinimalZipBuilder.rawInflate(compressed, maxOutputBytes: original.count)
         #expect(inflated == original)
+
+        // Exceeding maxOutputBytes by even 1 byte throws instead of silently truncating
+        #expect(throws: RivetCoreError.self) {
+            _ = try MinimalZipBuilder.rawInflate(compressed, maxOutputBytes: original.count - 1)
+        }
     }
 
     @Test("Atlas Build 48 and 49 generation is deterministic and Build 49 genuinely grows")

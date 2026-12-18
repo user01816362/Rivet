@@ -44,8 +44,9 @@ public enum FileStructureSniffer {
         filename: String = "",
         totalFileSize: UInt64? = nil
     ) -> SniffResult {
-        let normalized = Data(data)
-        let effectiveSize = totalFileSize ?? UInt64(normalized.count)
+        let effectiveSize = totalFileSize ?? UInt64(data.count)
+        let prefixCount = min(data.count, sniffReadBytes)
+        let normalized = data.rivetSlice(offset: 0, count: prefixCount) ?? Data()
         let lowerExt = (filename as NSString).pathExtension.lowercased()
         let lowerName = filename.lowercased()
 
@@ -221,7 +222,10 @@ public enum FileStructureSniffer {
     }
 
     private static func decodeTrimmedPrefix(_ data: Data) -> String? {
-        var slice = data
+        let clampedCount = min(data.count, sniffReadBytes)
+        guard clampedCount > 0, var slice = data.rivetSlice(offset: 0, count: clampedCount) else {
+            return nil
+        }
         if slice.count >= 3,
            slice.rivetReadUInt8(at: 0) == 0xEF,
            slice.rivetReadUInt8(at: 1) == 0xBB,

@@ -5,37 +5,23 @@ import RivetWorkbench
 extension InspectorViewModel {
     // MARK: - Hex Viewer & Reversible Scratch Binary Patching
 
-    /// Reads a bounded hex page (max 4,096 bytes) via `ReversibleBinaryEditor.readHexPage`.
+    /// Reads a bounded hex page (max 4,096 bytes) via `ReversibleBinaryEditor.readHexPage`
+    /// with symbolic ARM64 annotation and monotonic cancellation safety.
     func loadHexPage(
         relativePath: String? = nil,
         offset: UInt64? = nil,
         length: Int = 256
     ) async {
-        guard let layout = boundLayout else { return }
         let targetRel = relativePath ?? hexRelativePath
         guard !targetRel.isEmpty else { return }
         let targetOffset = offset ?? hexOffset
-        let includeARM64 = hexIncludeARM64
-
-        hexRelativePath = targetRel
-        hexOffset = targetOffset
-
-        do {
-            let page = try await Task.detached(priority: .userInitiated) {
-                let fileURL = try SafePath.resolve(relativePath: targetRel, inside: layout.rootURL)
-                return try ReversibleBinaryEditor.readHexPage(
-                    at: fileURL,
-                    offset: targetOffset,
-                    length: min(max(16, length), ReversibleBinaryEditor.maxHexPageBytes),
-                    includeARM64: includeARM64
-                )
-            }.value
-            hexPage = page
-            lastError = nil
-        } catch {
-            hexPage = nil
-            lastError = error.localizedDescription
-        }
+        await loadHexPageInternal(
+            relativePath: targetRel,
+            offset: targetOffset,
+            preferredVMAddress: nil,
+            length: length,
+            includeARM64: hexIncludeARM64
+        )
     }
 
     /// Advances the hex viewer by one 256-byte page safely without overflow.
@@ -64,7 +50,7 @@ extension InspectorViewModel {
 
         do {
             let preview = try await Task.detached(priority: .userInitiated) {
-                let fileURL = try SafePath.resolve(relativePath: targetRel, inside: layout.rootURL)
+                let fileURL = try Self.resolveInspectableBinaryURL(path: targetRel, layout: layout)
                 let entry = try Self.makeVersionLabelPatchEntry(
                     fileURL: fileURL,
                     replacementLabel: replacementLabel,
@@ -97,7 +83,7 @@ extension InspectorViewModel {
 
         do {
             let receipt = try await Task.detached(priority: .userInitiated) {
-                let sourceURL = try SafePath.resolve(relativePath: targetRel, inside: layout.rootURL)
+                let sourceURL = try Self.resolveInspectableBinaryURL(path: targetRel, layout: layout)
                 let scratchDir = try SafePath.resolve(
                     relativePath: "\(WorkspaceFolder.changes.rawValue)/BinaryScratch",
                     inside: layout.rootURL

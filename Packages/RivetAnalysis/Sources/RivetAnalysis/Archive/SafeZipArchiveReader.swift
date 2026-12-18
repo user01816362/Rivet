@@ -46,6 +46,8 @@ public final class SafeZipArchiveReader: Sendable {
 
         var entries: [ZipEntryRecord] = []
         entries.reserveCapacity(min(Int(directoryInfo.entryCount), 1024))
+        var seenPaths: Set<String> = []
+        seenPaths.reserveCapacity(min(Int(directoryInfo.entryCount), 1024))
         var warnings: [AnalysisWarning] = []
         var totalCompressed: UInt64 = 0
         var totalExpanded: UInt64 = 0
@@ -139,9 +141,20 @@ public final class SafeZipArchiveReader: Sendable {
                 isEncrypted: isEncrypted,
                 isDirectory: isDirectory,
                 localHeaderOffset: localHeaderOffset,
-                externalAttributes: externalAttr
+                externalAttributes: externalAttr,
+                generalPurposeFlags: flags
             )
             entries.append(record)
+
+            if !seenPaths.insert(cleanPath).inserted {
+                warnings.append(
+                    AnalysisWarning(
+                        code: "zip.duplicate-entry",
+                        relativePath: cleanPath,
+                        message: "ZIP central directory contains duplicate entry path '\(cleanPath)'."
+                    )
+                )
+            }
 
             if isEncrypted {
                 warnings.append(
@@ -184,6 +197,9 @@ public final class SafeZipArchiveReader: Sendable {
         guard !entry.isEncrypted else {
             throw RivetAnalysisError.zipEncryptedEntry(path: entry.path)
         }
+        guard !entry.isSymlink else {
+            throw RivetAnalysisError.zipSymlinkEntry(path: entry.path)
+        }
         if entry.isDirectory {
             return Data()
         }
@@ -197,33 +213,10 @@ public final class SafeZipArchiveReader: Sendable {
             )
         }
 
-        let (lfhEnd, lfhOverflow) = entry.localHeaderOffset.addingReportingOverflow(30)
-        guard !lfhOverflow, lfhEnd <= reader.fileSize else {
-            throw RivetAnalysisError.malformedZipArchive(reason: "truncated local header for '\(entry.path)'")
-        }
-        let lfh = try reader.readData(offset: entry.localHeaderOffset, count: 30)
-        guard lfh.rivetReadUInt32(at: 0) == Self.localHeaderSignature else {
-            throw RivetAnalysisError.malformedZipArchive(reason: "invalid local header signature for '\(entry.path)'")
-        }
-        let localFlags = lfh.rivetReadUInt16(at: 6) ?? 0
-        if (localFlags & 0x0001) != 0 {
-            throw RivetAnalysisError.zipEncryptedEntry(path: entry.path)
-        }
-
-        let nameLen = UInt64(lfh.rivetReadUInt16(at: 26) ?? 0)
-        let extraLen = UInt64(lfh.rivetReadUInt16(at: 28) ?? 0)
-        let (varLen, varOverflow) = nameLen.addingReportingOverflow(extraLen)
-        guard !varOverflow else {
-            throw RivetAnalysisError.arithmeticOverflow(context: "local header variable length")
-        }
-        let (dataOffset, offOverflow) = lfhEnd.addingReportingOverflow(varLen)
-        guard !offOverflow else {
-            throw RivetAnalysisError.arithmeticOverflow(context: "local header data offset")
-        }
-        let (dataEnd, endOverflow) = dataOffset.addingReportingOverflow(entry.compressedSize)
-        guard !endOverflow, dataEnd <= reader.fileSize else {
-            throw RivetAnalysisError.malformedZipArchive(reason: "entry payload out of bounds for '\(entry.path)'")
-        }
+        let (dataOffset, localFlags) = try ZipStreamingExtractor.resolveLocalDataOffset(
+            reader: reader,
+            for: entry
+        )
 
         guard entry.compressedSize <= UInt64(BoundedFileReader.maxSingleReadBytes) else {
             throw RivetAnalysisError.zipEntryTooLarge(
@@ -261,7 +254,8 @@ public final class SafeZipArchiveReader: Sendable {
         }
 
         let actualCRC = MinimalZipBuilder.crc32(output)
-        if entry.crc32 != 0 && actualCRC != entry.crc32 {
+        let hasUnpatchedDataDescriptor = (((entry.generalPurposeFlags | localFlags) & 0x0008) != 0) && entry.crc32 == 0
+        if !hasUnpatchedDataDescriptor && actualCRC != entry.crc32 {
             throw RivetAnalysisError.zipCRCMismatch(
                 path: entry.path,
                 expected: entry.crc32,
@@ -269,6 +263,50 @@ public final class SafeZipArchiveReader: Sendable {
             )
         }
         return output
+    }
+
+    /// Streams a single ZIP entry directly to `destinationURL` in bounded 64 KiB chunks with
+    /// incremental CRC-32 verification, enabling low-RAM inspection of 50–500 MiB IPA Mach-O binaries.
+    public func extractEntryToFile(
+        _ entry: ZipEntryRecord,
+        destinationURL: URL,
+        maxUncompressedBytes: UInt64 = 512 * 1024 * 1024
+    ) throws -> UInt64 {
+        guard !entry.isEncrypted else {
+            throw RivetAnalysisError.zipEncryptedEntry(path: entry.path)
+        }
+        guard !entry.isSymlink else {
+            throw RivetAnalysisError.zipSymlinkEntry(path: entry.path)
+        }
+        if entry.isDirectory {
+            return 0
+        }
+        guard entry.uncompressedSize <= maxUncompressedBytes else {
+            throw RivetAnalysisError.zipExpandedSizeExceeded(
+                expandedBytes: entry.uncompressedSize,
+                limit: maxUncompressedBytes
+            )
+        }
+        guard entry.uncompressedSize <= limits.maxExpandedBytes else {
+            throw RivetAnalysisError.zipExpandedSizeExceeded(
+                expandedBytes: entry.uncompressedSize,
+                limit: limits.maxExpandedBytes
+            )
+        }
+
+        let (dataOffset, localFlags) = try ZipStreamingExtractor.resolveLocalDataOffset(
+            reader: reader,
+            for: entry
+        )
+        return try ZipStreamingExtractor.extractToFile(
+            reader: reader,
+            entry: entry,
+            dataOffset: dataOffset,
+            localFlags: localFlags,
+            destinationURL: destinationURL,
+            maxUncompressedBytes: maxUncompressedBytes,
+            limits: limits
+        )
     }
 
     /// Looks up an entry by relative path and reads its bytes within `maxBytes`.

@@ -5,7 +5,7 @@ import RivetCore
 import RivetDesignSystem
 
 /// Owns the visible agent task list, step receipts, approval prompts, Stop Generation vs. Stop Job
-/// separation, and loopback MCP bridge policy status for the active workspace.
+/// separation, and live loopback-only HTTP MCP server status for the active workspace.
 @MainActor
 @Observable
 final class ActivityViewModel {
@@ -17,14 +17,22 @@ final class ActivityViewModel {
     var lastStopNotice: String?
     var mcpBridgeEnabled: Bool = false
     var mcpConnectionCount: Int = 0
+    var mcpListenPort: UInt16?
 
     @ObservationIgnored private var taskStore: DurableTaskStore?
     @ObservationIgnored private var boundProjectID: String?
     @ObservationIgnored let mcpBridge = MCPPolicyBridge()
+    @ObservationIgnored private var mcpServer: LoopbackMCPServer?
+    @ObservationIgnored private var mcpContextProvider: (@Sendable () async -> ToolExecutionContext?)?
     @ObservationIgnored private var activeJobCancellationHandler: (@MainActor () -> Void)?
     @ObservationIgnored private var approvalContinuation: CheckedContinuation<Bool, Never>?
 
     init() {}
+
+    /// Registers the host closure providing a live `ToolExecutionContext` for loopback MCP requests.
+    func configureMCPContextProvider(_ provider: @escaping @Sendable () async -> ToolExecutionContext?) {
+        mcpContextProvider = provider
+    }
 
     /// Binds this activity controller to the active project's `Sessions/tasks/` durable task store.
     func bind(to layout: ProjectWorkspaceLayout) async {
@@ -170,10 +178,54 @@ final class ActivityViewModel {
         }
     }
 
-    /// Updates opt-in local loopback MCP policy bridge status.
+    /// Starts or stops the opt-in `LoopbackMCPServer` strictly bound to `127.0.0.1`
+    /// and updates `mcpListenPort`, `mcpBridgeEnabled`, and `mcpConnectionCount`.
     func setMCPBridgeEnabled(_ enabled: Bool) async {
-        mcpBridgeEnabled = enabled
-        mcpConnectionCount = await mcpBridge.activeConnectionCount()
+        if !enabled {
+            if let server = mcpServer {
+                mcpServer = nil
+                await server.stop()
+            }
+            mcpBridgeEnabled = false
+            mcpListenPort = nil
+            mcpConnectionCount = await mcpBridge.activeConnectionCount()
+            lastStopNotice = "Loopback MCP server stopped."
+            return
+        }
+
+        if let existingServer = mcpServer, let activePort = await existingServer.listenPort {
+            mcpBridgeEnabled = true
+            mcpListenPort = activePort
+            mcpConnectionCount = await mcpBridge.activeConnectionCount()
+            return
+        }
+
+        let provider = mcpContextProvider ?? { nil }
+        let server = LoopbackMCPServer(
+            bridge: mcpBridge,
+            contextProvider: provider,
+            onConnectionCountChanged: { [weak self] count in
+                Task { @MainActor [weak self] in
+                    self?.mcpConnectionCount = count
+                }
+            }
+        )
+
+        do {
+            let boundPort = try await server.start(preferredPort: LoopbackMCPServer.defaultPreferredPort)
+            mcpServer = server
+            mcpListenPort = boundPort
+            mcpBridgeEnabled = true
+            mcpConnectionCount = await mcpBridge.activeConnectionCount()
+            lastStopNotice = "Loopback MCP server listening on 127.0.0.1:\(boundPort)."
+        } catch {
+            await server.stop()
+            mcpServer = nil
+            mcpListenPort = nil
+            mcpBridgeEnabled = false
+            mcpConnectionCount = await mcpBridge.activeConnectionCount()
+            lastStopNotice = "Unable to bind loopback MCP server: \(error.localizedDescription)"
+        }
     }
 
     /// Marks running or waiting tasks as `.interrupted` before iOS background suspension so

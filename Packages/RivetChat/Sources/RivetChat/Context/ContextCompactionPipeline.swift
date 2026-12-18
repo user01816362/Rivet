@@ -281,6 +281,79 @@ enum ContextCompactionPipeline {
         return lines.joined(separator: "\n")
     }
 
+    static func selectCompactionPlan(
+        atomicUnits: [AtomicTurnUnit],
+        projectedMessages: [OutgoingContextMessage],
+        initialTotalTokens: Int,
+        targetTokens: Int
+    ) -> (keptIndices: [Int], compactedUnits: [AtomicTurnUnit], didCompact: Bool) {
+        guard initialTotalTokens > targetTokens, atomicUnits.count > 1 else {
+            return (Array(atomicUnits.indices), [], false)
+        }
+
+        var unitIndexByMessageID: [String: Int] = [:]
+        unitIndexByMessageID.reserveCapacity(projectedMessages.count)
+        for (unitIdx, unit) in atomicUnits.enumerated() {
+            for message in unit.messages {
+                unitIndexByMessageID[message.id] = unitIdx
+            }
+        }
+
+        var unitCosts = Array(repeating: 0, count: atomicUnits.count)
+        for msg in projectedMessages {
+            guard let sourceID = msg.sourceMessageID,
+                  let unitIdx = unitIndexByMessageID[sourceID] else {
+                continue
+            }
+            let est = ContextTokenEstimator.estimateTokens(for: msg)
+            let msgTotal = saturatingAdd(est.messageTokens, est.attachmentTokens)
+            unitCosts[unitIdx] = saturatingAdd(unitCosts[unitIdx], msgTotal)
+        }
+
+        let summaryHeaderTokens = 8 + ContextTokenEstimator.estimateTokens(
+            for: "Non-authoritative compacted turn summary (consult Verified Task Journal and local transcript for authority):"
+        )
+
+        var droppedMask = Array(repeating: false, count: atomicUnits.count)
+        var compactedUnits: [AtomicTurnUnit] = []
+        var estimatedTotal = initialTotalTokens
+        var summaryHeaderAdded = false
+
+        for idx in 0..<(atomicUnits.count - 1) {
+            guard estimatedTotal > targetTokens else { break }
+            let unit = atomicUnits[idx]
+            guard !unit.isProtected else { continue }
+
+            droppedMask[idx] = true
+            compactedUnits.append(unit)
+            estimatedTotal = max(0, estimatedTotal - unitCosts[idx])
+            if !summaryHeaderAdded {
+                estimatedTotal = saturatingAdd(estimatedTotal, summaryHeaderTokens)
+                summaryHeaderAdded = true
+            }
+            estimatedTotal = saturatingAdd(estimatedTotal, estimateSummaryLineTokens(for: unit))
+        }
+
+        guard !compactedUnits.isEmpty else {
+            return (Array(atomicUnits.indices), [], false)
+        }
+        let keptIndices = atomicUnits.indices.filter { !droppedMask[$0] }
+        return (keptIndices, compactedUnits, true)
+    }
+
+    private static func estimateSummaryLineTokens(for unit: AtomicTurnUnit) -> Int {
+        let turnLabel = unit.startTurnIndex == unit.endTurnIndex
+            ? "Turn \(unit.startTurnIndex)"
+            : "Turns \(unit.startTurnIndex)–\(unit.endTurnIndex)"
+        let snippet = unit.messages
+            .map { msg in
+                let preview = String(msg.text.prefix(120)).replacingOccurrences(of: "\n", with: " ")
+                return "\(msg.role.rawValue): \(preview)"
+            }
+            .joined(separator: " | ")
+        return ContextTokenEstimator.estimateTokens(for: "- \(turnLabel): \(snippet)\n")
+    }
+
     static func saturatingAdd(_ lhs: Int, _ rhs: Int) -> Int {
         let (sum, overflow) = lhs.addingReportingOverflow(rhs)
         return overflow ? Int.max : sum

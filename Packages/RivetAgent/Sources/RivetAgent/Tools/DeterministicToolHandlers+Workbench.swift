@@ -296,6 +296,108 @@ extension DeterministicToolExecutor {
         )
     }
 
+    // MARK: - Workbench State, Surgical Source Patching & Binary Search
+
+    func handleWorkbenchGetState(context: ToolExecutionContext) async throws -> ToolHandlerOutput {
+        let snapshot: WorkbenchStateSnapshot
+        if let bridge = context.appBridge {
+            snapshot = await bridge.workbenchStateSnapshot()
+        } else {
+            let checkpoints = context.checkpointStore.listCheckpoints(projectID: context.workspace.projectID)
+            let sdks = (try? context.sdkManager?.discoverInstalledSDKs()) ?? context.installedSDKs
+            let repo = RivetLocalGitRepository(rootURL: context.workspace.url(for: .source))
+            let gitStatus = try? repo.status()
+            let gitBranches = (try? repo.branches()) ?? []
+            snapshot = WorkbenchStateSnapshot(
+                projectID: context.workspace.projectID,
+                checkpointCount: checkpoints.count,
+                installedSDKCount: sdks.count,
+                gitStatus: gitStatus,
+                gitBranchCount: gitBranches.count
+            )
+        }
+        return ToolHandlerOutput(
+            summary: "Workbench state: \(snapshot.checkpointCount) checkpoint(s), \(snapshot.installedSDKCount) SDK(s), gitBranch=\(snapshot.gitStatus?.currentBranch ?? "none").",
+            structuredJSON: try Self.encodeJSON(snapshot),
+            evidenceCoordinates: []
+        )
+    }
+
+    func handlePatchSourceText(
+        arguments: [String: String],
+        context: ToolExecutionContext
+    ) throws -> ToolHandlerOutput {
+        struct SourcePatchPayload: Encodable {
+            let relativePath: String
+            let originalSHA256: String
+            let updatedSHA256: String
+            let appliedCount: Int
+            let diff: FileDiffSummary
+        }
+
+        let rel = arguments["relativePath"] ?? ""
+        let oldText = arguments["oldText"] ?? ""
+        let newText = arguments["newText"] ?? ""
+        let replaceAll = arguments["replaceAll"]?.lowercased() == "true"
+        let fileURL = try resolveWorkspacePath(rel, in: context.workspace)
+
+        let result = try SourcePatchEditor.applyEdits(
+            to: fileURL,
+            inside: context.workspace.rootURL,
+            expectedSHA256: arguments["expectedSHA256"],
+            edits: [SourceTextEdit(oldText: oldText, newText: newText, replaceAll: replaceAll)]
+        )
+        let payload = SourcePatchPayload(
+            relativePath: rel,
+            originalSHA256: result.originalSHA256,
+            updatedSHA256: result.updatedSHA256,
+            appliedCount: result.appliedCount,
+            diff: result.diff
+        )
+        let coord = EvidenceCoordinate(
+            artifactDigest: result.updatedSHA256,
+            relativePath: rel,
+            sourceLine: 1,
+            certainty: .observed
+        )
+        return ToolHandlerOutput(
+            summary: "Patched '\(rel)' (\(result.appliedCount) replacement(s), +\(result.diff.addedLines)/-\(result.diff.removedLines) lines).",
+            structuredJSON: try Self.encodeJSON(payload),
+            evidenceCoordinates: [coord]
+        )
+    }
+
+    func handleFindBinaryBytes(
+        arguments: [String: String],
+        context: ToolExecutionContext
+    ) throws -> ToolHandlerOutput {
+        struct BytesMatchPayload: Encodable {
+            let relativePath: String
+            let matchCount: Int
+            let offsets: [UInt64]
+        }
+
+        let rel = arguments["relativePath"] ?? ""
+        let maxMatches = min(500, max(1, Int(arguments["maxMatches"] ?? "") ?? 50))
+        let patternData = try Self.parseHexData(
+            arguments["hexPattern"] ?? "",
+            fieldName: "hexPattern",
+            toolName: "workbench.find_binary_bytes"
+        )
+        let fileURL = try resolveWorkspacePath(rel, in: context.workspace)
+        let digest = try StreamingHasher.sha256Hex(ofFileAt: fileURL)
+        let offsets = try ReversibleBinaryEditor.findBytes(in: fileURL, pattern: patternData, maxMatches: maxMatches)
+        let coords = offsets.prefix(20).map { off in
+            EvidenceCoordinate(artifactDigest: digest, relativePath: rel, fileOffset: off, certainty: .observed)
+        }
+        let payload = BytesMatchPayload(relativePath: rel, matchCount: offsets.count, offsets: offsets)
+        return ToolHandlerOutput(
+            summary: "Found \(offsets.count) binary byte match(es) in '\(rel)'.",
+            structuredJSON: try Self.encodeJSON(payload),
+            evidenceCoordinates: coords
+        )
+    }
+
     // MARK: - Private Patch Entry Parser
 
     private func parseSinglePatchEntry(

@@ -83,7 +83,11 @@ public enum ReproducibleReportExporter {
 
         do {
             try Data(markdown.utf8).write(to: markdownURL, options: [.atomic])
-            try writeEvidenceJSONL(records: allRecords, to: evidenceURL)
+            try EvidenceJSONLStore.writeCanonicalJSONL(
+                allRecords,
+                in: destinationDirectory,
+                to: evidenceURL
+            )
 
             let encoder = makeJSONEncoder()
             let manifestData = try encoder.encode(manifest)
@@ -171,19 +175,7 @@ public enum ReproducibleReportExporter {
         )
     }
 
-    // MARK: - Markdown & JSONL Rendering
-
-    private static func writeEvidenceJSONL(records: [EvidenceRecord], to url: URL) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        var data = Data()
-        data.reserveCapacity(min(records.count * 200, 1_048_576))
-        for record in records {
-            data.append(try encoder.encode(record))
-            data.append(0x0A)
-        }
-        try data.write(to: url, options: [.atomic])
-    }
+    // MARK: - Markdown Rendering
 
     private static func renderMarkdownReport(
         baseline: ArtifactInventory,

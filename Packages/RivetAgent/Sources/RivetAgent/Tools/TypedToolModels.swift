@@ -109,6 +109,10 @@ public struct ToolExecutionContext: Sendable {
     public let checkpointStore: CheckpointStore
     public let terminalManager: TerminalSessionManager
     public let taskStore: DurableTaskStore?
+    public let sdkManager: SDKManager?
+    public let cleanupCoordinator: CleanupTransactionCoordinator?
+    public let appBridge: (any RivetAppControlBridge)?
+    public let activeBackend: ExecutionBackend
 
     public init(
         workspace: ProjectWorkspaceLayout,
@@ -122,7 +126,11 @@ public struct ToolExecutionContext: Sendable {
         hasLocalCompilerToolchain: Bool = false,
         checkpointStore: CheckpointStore? = nil,
         terminalManager: TerminalSessionManager = TerminalSessionManager(),
-        taskStore: DurableTaskStore? = nil
+        taskStore: DurableTaskStore? = nil,
+        sdkManager: SDKManager? = nil,
+        cleanupCoordinator: CleanupTransactionCoordinator? = nil,
+        appBridge: (any RivetAppControlBridge)? = nil,
+        activeBackend: ExecutionBackend = .nativeIOSWorkspace
     ) {
         self.workspace = workspace
         self.taskID = taskID
@@ -138,5 +146,36 @@ public struct ToolExecutionContext: Sendable {
         )
         self.terminalManager = terminalManager
         self.taskStore = taskStore
+        self.sdkManager = sdkManager
+        self.cleanupCoordinator = cleanupCoordinator
+        self.appBridge = appBridge
+        self.activeBackend = activeBackend
+    }
+
+    /// Returns a copy of this context with updated `sourceTaint`, `stepIndex`, or `idempotencyKey`
+    /// while preserving all host-owned stores, managers, and authorization scopes verbatim.
+    public func with(
+        sourceTaint: TaintInspectionResult? = nil,
+        stepIndex: Int? = nil,
+        idempotencyKey: String? = nil
+    ) -> ToolExecutionContext {
+        ToolExecutionContext(
+            workspace: workspace,
+            taskID: taskID,
+            scope: scope,
+            projectNetworkOptOut: projectNetworkOptOut,
+            sourceTaint: sourceTaint ?? self.sourceTaint,
+            stepIndex: stepIndex ?? self.stepIndex,
+            idempotencyKey: idempotencyKey ?? self.idempotencyKey,
+            installedSDKs: installedSDKs,
+            hasLocalCompilerToolchain: hasLocalCompilerToolchain,
+            checkpointStore: checkpointStore,
+            terminalManager: terminalManager,
+            taskStore: taskStore,
+            sdkManager: sdkManager,
+            cleanupCoordinator: cleanupCoordinator,
+            appBridge: appBridge,
+            activeBackend: activeBackend
+        )
     }
 }

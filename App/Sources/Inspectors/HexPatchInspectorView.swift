@@ -1,11 +1,12 @@
 import Foundation
+import RivetAnalysis
 import RivetCore
 import RivetDesignSystem
 import RivetWorkbench
 import SwiftUI
 
-/// Bounded paged hex viewer (max 4,096 B/page) with ARM64 instruction summary and
-/// strictly reversible scratch-copy binary version-label editor.
+/// Interactive VM-aware Hex Viewer, ARM64 Disassembler, wildcard `find_hex` scanner,
+/// Hopper-style address history stack, and reversible scratch-copy binary patcher.
 struct HexPatchInspectorView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -14,21 +15,25 @@ struct HexPatchInspectorView: View {
     let appState: RivetAppState
     let relativePath: String
 
-    @State private var offsetInput: String = "0x0"
+    @State private var addressMode: HexAddressMode = .fileOffset
+    @State private var addressInput: String = "0x0"
     @State private var pageBytes: Int = 256
     @State private var pendingApplyPreview: BinaryPatchPreview? = nil
     @State private var offsetError: String? = nil
+    @State private var xrefSheetTarget: ARM64XRefSheetTarget? = nil
 
     private let allowedPageSizes = [256, 512, 1_024, 4_096]
-
-    init(appState: RivetAppState, relativePath: String) {
-        self.appState = appState
-        self.relativePath = relativePath
-    }
-
     private var inspector: InspectorViewModel { appState.inspectorViewModel }
     private var activePath: String {
         inspector.hexRelativePath.isEmpty ? relativePath : inspector.hexRelativePath
+    }
+
+    private var matchedSlice: MachOSliceReport? {
+        HexSliceResolver.matchSlice(
+            activePath: activePath,
+            inventories: appState.workspaceStore.inventories,
+            baseVMAddress: inspector.hexPage?.baseVMAddress
+        )
     }
 
     var body: some View {
@@ -37,12 +42,40 @@ struct HexPatchInspectorView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 headerAndControlsCard(palette: palette)
-                hexDumpCard(palette: palette)
+
+                HexPatternSearchCard(
+                    inspector: inspector,
+                    activePath: activePath
+                ) { match in
+                    Task {
+                        await inspector.openHexAt(
+                            relativePath: activePath,
+                            offset: match.fileOffset,
+                            vmAddress: match.virtualAddress,
+                            includeARM64: inspector.hexIncludeARM64
+                        )
+                        syncAddressInput()
+                    }
+                }
+
+                BoundedHexDumpCard(page: inspector.hexPage, fallbackError: inspector.lastError)
 
                 if inspector.hexIncludeARM64,
-                   let arm64 = inspector.hexPage?.arm64Summary,
-                   !arm64.isEmpty {
-                    arm64SummaryCard(lines: arm64, palette: palette)
+                   let page = inspector.hexPage,
+                   !page.structuredInstructions.isEmpty || !page.arm64Summary.isEmpty {
+                    ARM64DisassemblyInteractiveCard(
+                        instructions: page.structuredInstructions,
+                        fallbackLines: page.arm64Summary,
+                        onJumpBranchTarget: { line in
+                            jumpToBranchTarget(line)
+                        },
+                        onFindXRefs: { line in
+                            triggerXRefSearch(for: line)
+                        },
+                        onSendToChat: { line in
+                            sendInstructionToChat(line)
+                        }
+                    )
                 }
 
                 HexPatchEditorPanel(inspector: inspector) { validPreview in
@@ -54,10 +87,50 @@ struct HexPatchInspectorView: View {
         .background { palette.canvas.ignoresSafeArea() }
         .navigationTitle("Hex & Patch")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    Task { await inspector.navigateHexBack(); syncAddressInput() }
+                } label: {
+                    Label("Back", systemImage: "arrow.backward")
+                }
+                .disabled(!inspector.canNavigateHexBack)
+                .accessibilityLabel("Navigate Back")
+
+                Button {
+                    Task { await inspector.navigateHexForward(); syncAddressInput() }
+                } label: {
+                    Label("Forward", systemImage: "arrow.forward")
+                }
+                .disabled(!inspector.canNavigateHexForward)
+                .accessibilityLabel("Navigate Forward")
+            }
+        }
         .task(id: relativePath) {
             if !relativePath.isEmpty {
-                await inspector.loadHexPage(relativePath: relativePath, offset: 0, length: pageBytes)
-                offsetInput = InspectorFormatting.hex(inspector.hexOffset)
+                if inspector.hexRelativePath != relativePath || inspector.hexPage == nil {
+                    await inspector.loadHexPage(relativePath: relativePath, offset: 0, length: pageBytes)
+                }
+                syncAddressInput()
+            }
+        }
+        .onChange(of: inspector.hexOffset) { _, _ in syncAddressInput() }
+        .onChange(of: addressMode) { _, _ in syncAddressInput() }
+        .sheet(item: $xrefSheetTarget) { target in
+            ARM64XRefMatchesSheet(
+                target: target,
+                matches: inspector.arm64XRefMatches,
+                isSearching: inspector.isSearchingPattern
+            ) { match in
+                Task {
+                    await inspector.openHexAt(
+                        relativePath: activePath,
+                        offset: match.fileOffset,
+                        vmAddress: match.instructionVMAddress,
+                        includeARM64: true
+                    )
+                    syncAddressInput()
+                }
             }
         }
         .confirmationDialog(
@@ -73,21 +146,29 @@ struct HexPatchInspectorView: View {
         }
     }
 
+    // MARK: - Controls & Dump Cards
+
     @ViewBuilder
     private func headerAndControlsCard(palette: RivetPalette) -> some View {
         @Bindable var vm = inspector
         let totalBytes = vm.hexPage?.totalFileSize ?? 0
         let pageCount = vm.hexPage?.bytes.count ?? 0
         let isOriginal = activePath.hasPrefix("\(WorkspaceFolder.originals.rawValue)/")
+        let isUnpacked = activePath.hasPrefix("/")
+        let badgeText = isOriginal ? "Immutable Original" : (isUnpacked ? "Unpacked Binary" : "Workspace File")
+        let badgeIcon = isOriginal ? "lock.fill" : (isUnpacked ? "archivebox" : "doc")
+        let displaySubtitle = isUnpacked
+            ? (matchedSlice.map { "\($0.architecture) · Unpacked Binary" } ?? "Unpacked Binary")
+            : activePath
 
         InspectorSectionCard(
             title: (activePath as NSString).lastPathComponent,
-            subtitle: activePath
+            subtitle: displaySubtitle
         ) {
             InspectorBadgePill(
-                text: isOriginal ? "Immutable Original" : "Workspace File",
+                text: badgeText,
                 tint: isOriginal ? palette.statusWarning : palette.graphiteAccent,
-                systemImage: isOriginal ? "lock.fill" : "doc"
+                systemImage: badgeIcon
             )
         } content: {
             if isOriginal {
@@ -101,28 +182,32 @@ struct HexPatchInspectorView: View {
                 value: InspectorFormatting.formatBytes(totalBytes, locale: locale)
             )
             InspectorKeyValueRow(
-                label: "Current Window",
+                label: "File Offset",
                 value: "\(InspectorFormatting.hex(vm.hexOffset)) (\(pageCount) B / cap \(ReversibleBinaryEditor.maxHexPageBytes) B)",
                 isTechnicalLTR: true
             )
+            if let baseVM = vm.hexPage?.baseVMAddress {
+                InspectorKeyValueRow(
+                    label: "Virtual Address",
+                    value: InspectorFormatting.paddedHex(baseVM, width: 8),
+                    isTechnicalLTR: true
+                )
+            }
 
-            HStack(spacing: 8) {
-                TextField("Offset (e.g. 0x4000)", text: $offsetInput)
-                    .font(.caption.monospaced())
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled(true)
-                    .rivetTechnicalLTR()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background {
-                        RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                            .fill(palette.elevatedSurface)
-                    }
-                    .onSubmit { jumpToInputOffset() }
+            Picker("Address Mode", selection: $addressMode) {
+                ForEach(HexAddressMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
 
-                Button("Jump") { jumpToInputOffset() }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    addressJumpBar(palette: palette)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    addressJumpBar(palette: palette)
+                }
             }
 
             if let offsetError {
@@ -152,6 +237,45 @@ struct HexPatchInspectorView: View {
     }
 
     @ViewBuilder
+    private func addressJumpBar(palette: RivetPalette) -> some View {
+        TextField(
+            addressMode == .vmAddress ? "VM Addr (e.g. 0x100004000)" : "Offset (e.g. 0x4000)",
+            text: $addressInput
+        )
+        .font(.caption.monospaced())
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled(true)
+        .rivetTechnicalLTR()
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background {
+            RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
+                .fill(palette.elevatedSurface)
+        }
+        .onSubmit { jumpToAddressInput() }
+
+        HStack(spacing: 6) {
+            Button("Jump") { jumpToAddressInput() }
+                .buttonStyle(.borderedProminent)
+                .tint(palette.graphiteAccent)
+                .controlSize(.small)
+
+            HexSectionFunctionJumpMenu(slice: matchedSlice) { fileOffset, vmAddr, includeARM64 in
+                offsetError = nil
+                Task {
+                    await inspector.openHexAt(
+                        relativePath: activePath,
+                        offset: fileOffset,
+                        vmAddress: vmAddr,
+                        includeARM64: includeARM64
+                    )
+                    syncAddressInput()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
     private func pagingControls(totalBytes: UInt64) -> some View {
         let step = UInt64(pageBytes)
         let (nextCandidate, overflow) = inspector.hexOffset.addingReportingOverflow(step)
@@ -160,7 +284,7 @@ struct HexPatchInspectorView: View {
         Button {
             Task {
                 await inspector.pageHexBackward(step: step)
-                offsetInput = InspectorFormatting.hex(inspector.hexOffset)
+                syncAddressInput()
             }
         } label: {
             Label("Previous Page", systemImage: "chevron.backward")
@@ -173,7 +297,7 @@ struct HexPatchInspectorView: View {
         Button {
             Task {
                 await inspector.pageHexForward(step: step)
-                offsetInput = InspectorFormatting.hex(inspector.hexOffset)
+                syncAddressInput()
             }
         } label: {
             Label("Next Page", systemImage: "chevron.forward")
@@ -198,78 +322,102 @@ struct HexPatchInspectorView: View {
         }
     }
 
-    @ViewBuilder
-    private func hexDumpCard(palette: RivetPalette) -> some View {
-        InspectorSectionCard(
-            title: "Bounded Hex Dump",
-            subtitle: "Read-only 16-byte columns · LTR monospace"
-        ) {
-            if let page = inspector.hexPage, !page.formattedLines.isEmpty {
-                ScrollView(.horizontal) {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(page.formattedLines.enumerated()), id: \.offset) { _, line in
-                            Text(verbatim: line)
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(palette.primaryText)
-                                .textSelection(.enabled)
-                        }
-                    }
-                    .padding(10)
-                }
-                .background {
-                    RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                        .fill(palette.codeSurface)
-                }
-                .rivetTechnicalLTR()
-            } else {
-                Text(inspector.lastError ?? "No bytes loaded for this file offset.")
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryText)
-            }
-        }
-    }
+    // MARK: - Navigation & Context Actions
 
-    @ViewBuilder
-    private func arm64SummaryCard(lines: [String], palette: RivetPalette) -> some View {
-        InspectorSectionCard(
-            title: "ARM64 Instruction Summary",
-            subtitle: "Read-only 4-byte word decode (\(lines.count) instructions)"
-        ) {
-            ScrollView(.horizontal) {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        Text(verbatim: line)
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(palette.primaryText)
-                            .textSelection(.enabled)
-                    }
-                }
-                .padding(10)
-            }
-            .background {
-                RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                    .fill(palette.codeSurface)
-            }
-            .rivetTechnicalLTR()
-        }
-    }
-
-    private func jumpToInputOffset() {
-        let trimmed = offsetInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let parsed: UInt64?
-        if trimmed.hasPrefix("0x") {
-            parsed = UInt64(trimmed.dropFirst(2), radix: 16)
+    private func syncAddressInput() {
+        if addressMode == .vmAddress, let vm = inspector.hexPage?.baseVMAddress {
+            addressInput = InspectorFormatting.hex(vm)
         } else {
-            parsed = UInt64(trimmed, radix: 10)
+            addressInput = InspectorFormatting.hex(inspector.hexOffset)
         }
-        guard let targetOffset = parsed else {
-            offsetError = "Enter a valid non-negative decimal or 0x hexadecimal byte offset."
+    }
+
+    private func jumpToAddressInput() {
+        let preferHex = addressMode == .vmAddress
+        guard let parsed = InspectorFormatting.parseHexOrDecimal(addressInput, preferHex: preferHex) else {
+            offsetError = addressMode == .vmAddress
+                ? "Enter a valid hexadecimal virtual address (e.g. 0x100004000)."
+                : "Enter a valid non-negative decimal or 0x hexadecimal byte offset."
+            return
+        }
+
+        if addressMode == .vmAddress {
+            guard let targetOffset = resolveFileOffset(forVMAddress: parsed) else {
+                offsetError = "VM address \(InspectorFormatting.hex(parsed)) is not mapped inside this slice's segments."
+                return
+            }
+            offsetError = nil
+            Task {
+                await inspector.openHexAt(
+                    relativePath: activePath,
+                    offset: targetOffset,
+                    vmAddress: parsed,
+                    includeARM64: inspector.hexIncludeARM64
+                )
+                syncAddressInput()
+            }
+        } else {
+            offsetError = nil
+            let mappedVM: UInt64? = matchedSlice.flatMap { slice in
+                guard parsed >= slice.sliceOffset else { return nil }
+                return slice.vmAddress(forFileOffset: parsed - slice.sliceOffset)
+            }
+            Task {
+                await inspector.openHexAt(
+                    relativePath: activePath,
+                    offset: parsed,
+                    vmAddress: mappedVM,
+                    includeARM64: inspector.hexIncludeARM64
+                )
+                syncAddressInput()
+            }
+        }
+    }
+
+    private func jumpToBranchTarget(_ line: ARM64InstructionLine) {
+        guard let targetVM = line.branchTargetVM else { return }
+        guard let targetOffset = resolveFileOffset(forVMAddress: targetVM) else {
+            offsetError = "Branch target \(InspectorFormatting.hex(targetVM)) is outside mapped local file segments."
             return
         }
         offsetError = nil
         Task {
-            await inspector.loadHexPage(offset: targetOffset, length: pageBytes)
-            offsetInput = InspectorFormatting.hex(inspector.hexOffset)
+            await inspector.openHexAt(
+                relativePath: activePath,
+                offset: targetOffset,
+                vmAddress: targetVM,
+                includeARM64: true
+            )
+            syncAddressInput()
         }
+    }
+
+    private func triggerXRefSearch(for line: ARM64InstructionLine) {
+        let targetVM = line.branchTargetVM ?? line.vmAddress
+        let label = line.resolvedSymbol ?? line.instructionText
+        xrefSheetTarget = ARM64XRefSheetTarget(targetVMAddress: targetVM, label: label)
+        Task {
+            await inspector.runARM64XRefSearch(relativePath: activePath, targetVMAddress: targetVM)
+        }
+    }
+
+    private func sendInstructionToChat(_ line: ARM64InstructionLine) {
+        let snippet = "Analyze ARM64 instruction in `\(activePath)` at `\(InspectorFormatting.hex(line.vmAddress))` (off `\(InspectorFormatting.hex(line.fileOffset))`):\n```asm\n\(line.formattedLine)\n```"
+        let chat = appState.chatViewModel
+        chat.selectedContextExcerpt = line.formattedLine
+        if chat.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            chat.composerText = snippet
+        } else {
+            chat.composerText += "\n\n\(snippet)"
+        }
+        appState.selectedSegment = .chat
+    }
+
+    private func resolveFileOffset(forVMAddress targetVM: UInt64) -> UInt64? {
+        HexSliceResolver.resolveFileOffset(
+            forVMAddress: targetVM,
+            slice: matchedSlice,
+            page: inspector.hexPage
+        )
     }
 }

@@ -208,6 +208,7 @@ public enum MachOBinaryParser {
         let fileTypeCode = header.rivetReadUInt32(at: 12, bigEndian: bigEndian) ?? 0
         let ncmds = header.rivetReadUInt32(at: 16, bigEndian: bigEndian) ?? 0
         let sizeofcmds = UInt64(header.rivetReadUInt32(at: 20, bigEndian: bigEndian) ?? 0)
+        let headerFlags = header.rivetReadUInt32(at: 24, bigEndian: bigEndian) ?? 0
 
         guard ncmds <= maxLoadCommands else {
             throw RivetAnalysisError.malformedMachO(reason: "ncmds \(ncmds) exceeds safety limit \(maxLoadCommands)")
@@ -256,26 +257,102 @@ public enum MachOBinaryParser {
             symbols = []
         }
 
+        let isEncrypted = state.encryptionInfo?.isEncrypted ?? false
+        let textBaseVM = state.segments.first(where: { $0.name == "__TEXT" })?.vmAddress ?? 0x1_0000_0000
+
         let metadataSummary = MachODetailExtractors.extractMetadataSummary(
             source: source,
             sliceOffset: sliceOffset,
             sliceSize: sliceSize,
             segments: state.segments,
             symbols: symbols,
-            isEncrypted: state.encryptionInfo?.isEncrypted ?? false
+            isEncrypted: isEncrypted
         )
 
         let codeSignature = state.codeSig.flatMap { cs in
-            MachODetailExtractors.extractCodeSignature(
+            MachOCodeSignatureExtractor.extractCodeSignature(
                 source: source,
                 sliceOffset: sliceOffset,
                 sliceSize: sliceSize,
-                dataOffset: cs.dataoff,
-                dataSize: cs.datasize,
+                dataOffset: cs.dataOffset,
+                dataSize: cs.dataSize,
                 relativePath: relativePath,
                 warnings: &state.warnings
             )
         }
+
+        let chainedFixups = state.chainedFixups.flatMap { cf in
+            MachOChainedFixupsDecoder.parse(
+                source: source,
+                sliceOffset: sliceOffset,
+                sliceSize: sliceSize,
+                dataOffset: cf.dataOffset,
+                dataSize: cf.dataSize,
+                linkedLibraries: state.linkedLibraries,
+                bigEndian: bigEndian,
+                relativePath: relativePath,
+                warnings: &state.warnings
+            )
+        }
+
+        let exportedSymbols: [MachOExportedSymbol] = state.exportsTrie.map { trie in
+            MachOExportsAndFunctionsParser.parseExportsTrie(
+                source: source,
+                sliceOffset: sliceOffset,
+                sliceSize: sliceSize,
+                dataOffset: trie.dataOffset,
+                dataSize: trie.dataSize,
+                baseVMAddress: textBaseVM,
+                relativePath: relativePath,
+                warnings: &state.warnings
+            )
+        } ?? []
+
+        let functionStarts: [UInt64] = state.functionStarts.map { fs in
+            MachOExportsAndFunctionsParser.parseFunctionStarts(
+                source: source,
+                sliceOffset: sliceOffset,
+                sliceSize: sliceSize,
+                dataOffset: fs.dataOffset,
+                dataSize: fs.dataSize,
+                baseVMAddress: textBaseVM
+            )
+        } ?? []
+
+        let extractedStrings = BinaryStringExtractor.extract(
+            source: source,
+            sliceOffset: sliceOffset,
+            sliceSize: sliceSize,
+            segments: state.segments,
+            isEncrypted: isEncrypted
+        )
+
+        let objcDump = ObjCMetadataParser.parse(
+            source: source,
+            sliceOffset: sliceOffset,
+            sliceSize: sliceSize,
+            segments: state.segments,
+            chainedFixups: chainedFixups,
+            bigEndian: bigEndian,
+            isEncrypted: isEncrypted
+        )
+
+        let swiftDump = SwiftMetadataParser.parse(
+            source: source,
+            sliceOffset: sliceOffset,
+            sliceSize: sliceSize,
+            segments: state.segments,
+            bigEndian: bigEndian,
+            isEncrypted: isEncrypted
+        )
+
+        let hardening = MachOCodeSignatureExtractor.computeHardeningPosture(
+            headerFlags: headerFlags,
+            segments: state.segments,
+            symbols: symbols,
+            chainedFixups: chainedFixups,
+            codeSignature: codeSignature
+        )
 
         return MachOSliceReport(
             architecture: MachOFormatHelpers.architectureName(cpuType: cpuType, cpuSubtype: cpuSubtype),
@@ -296,7 +373,19 @@ public enum MachOBinaryParser {
             declaredSymbolCount: Int(state.symtab?.nsyms ?? 0),
             metadataSummary: metadataSummary,
             codeSignature: codeSignature,
-            warnings: state.warnings
+            warnings: state.warnings,
+            headerFlags: headerFlags,
+            installName: state.installName,
+            sourceVersion: state.sourceVersion,
+            entryPoint: state.entryPoint,
+            hardening: hardening,
+            chainedFixups: chainedFixups,
+            exportedSymbols: exportedSymbols,
+            functionStarts: functionStarts,
+            loadCommands: state.loadCommands,
+            extractedStrings: extractedStrings,
+            objcMetadata: objcDump.isEmpty ? nil : objcDump,
+            swiftMetadata: swiftDump.isEmpty ? nil : swiftDump
         )
     }
 }

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import RivetAnalysis
 import RivetCore
@@ -224,6 +225,108 @@ extension DeterministicToolExecutor {
         )
         return ToolHandlerOutput(
             summary: "Exported verified Vela Files handoff to '\(normalizedOut)' (SHA-256 \(receipt.summary.copiedSHA256.prefix(12))).",
+            structuredJSON: try Self.encodeJSON(payload),
+            evidenceCoordinates: []
+        )
+    }
+
+    func dispatchReport(
+        tool: RivetToolDefinition,
+        arguments: [String: String],
+        context: ToolExecutionContext
+    ) throws -> ToolHandlerOutput {
+        switch tool.name {
+        case "report.export":
+            return try handleReportExport(arguments: arguments, context: context)
+        case "report.list":
+            return try handleReportList(context: context)
+        case "report.read_manifest":
+            return try handleReportReadManifest(arguments: arguments, context: context)
+        case "report.vela_handoff":
+            return try handleReportVelaHandoff(arguments: arguments, context: context)
+        default:
+            throw RivetAgentError.unknownTool(name: tool.name)
+        }
+    }
+
+    func handleReportList(context: ToolExecutionContext) throws -> ToolHandlerOutput {
+        struct ReportEntry: Encodable {
+            let relativePath: String
+            let hasManifest: Bool
+            let hasMarkdown: Bool
+            let hasHandoffSummary: Bool
+        }
+        struct ReportListPayload: Encodable {
+            let count: Int
+            let reports: [ReportEntry]
+        }
+
+        let reportsRoot = context.workspace.url(for: .reports)
+        let fm = FileManager.default
+        var entries: [ReportEntry] = []
+        if fm.fileExists(atPath: reportsRoot.path) {
+            let names = ((try? fm.contentsOfDirectory(atPath: reportsRoot.path)) ?? []).sorted()
+            for name in names where SafePath.isSafeSingleComponent(name) && name != ".DS_Store" {
+                let childURL = reportsRoot.appendingPathComponent(name)
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: childURL.path, isDirectory: &isDir), isDir.boolValue else { continue }
+                let hasManifest = fm.fileExists(atPath: childURL.appendingPathComponent("manifest.json").path)
+                let hasMarkdown = fm.fileExists(atPath: childURL.appendingPathComponent("report.md").path)
+                let hasHandoff = fm.fileExists(atPath: childURL.appendingPathComponent("HANDOFF-SUMMARY.json").path)
+                entries.append(ReportEntry(
+                    relativePath: "\(WorkspaceFolder.reports.rawValue)/\(name)",
+                    hasManifest: hasManifest,
+                    hasMarkdown: hasMarkdown,
+                    hasHandoffSummary: hasHandoff
+                ))
+            }
+        }
+        let payload = ReportListPayload(count: entries.count, reports: entries)
+        return ToolHandlerOutput(
+            summary: "Found \(entries.count) exported report/handoff folder(s) under Reports/.",
+            structuredJSON: try Self.encodeJSON(payload),
+            evidenceCoordinates: []
+        )
+    }
+
+    func handleReportReadManifest(
+        arguments: [String: String],
+        context: ToolExecutionContext
+    ) throws -> ToolHandlerOutput {
+        struct ManifestPayload: Encodable {
+            let relativePath: String
+            let manifestJSON: String
+        }
+
+        let rel = arguments["relativePath"] ?? ""
+        let resolved = try resolveWorkspacePath(rel, in: context.workspace)
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDir) else {
+            throw RivetCoreError.fileOpenFailed(path: resolved.path, errnoCode: ENOENT)
+        }
+        let targetURL: URL
+        let effectiveRel: String
+        if isDir.boolValue {
+            let manifestCandidate = resolved.appendingPathComponent("manifest.json")
+            let handoffCandidate = resolved.appendingPathComponent("HANDOFF-SUMMARY.json")
+            if FileManager.default.fileExists(atPath: manifestCandidate.path) {
+                targetURL = manifestCandidate
+                effectiveRel = "\(PermissionPolicyEngine.normalizeRelativePath(rel))/manifest.json"
+            } else {
+                targetURL = handoffCandidate
+                effectiveRel = "\(PermissionPolicyEngine.normalizeRelativePath(rel))/HANDOFF-SUMMARY.json"
+            }
+        } else {
+            targetURL = resolved
+            effectiveRel = rel
+        }
+
+        let reader = try BoundedFileReader(url: targetURL)
+        let data = try reader.readUpTo(offset: 0, maxCount: min(Int(min(reader.fileSize, 524_288)), 524_288))
+        let text = SecretRedactor.redact(String(decoding: data, as: UTF8.self)).redacted
+        let payload = ManifestPayload(relativePath: effectiveRel, manifestJSON: text)
+        return ToolHandlerOutput(
+            summary: "Read manifest '\(effectiveRel)' (\(data.count) bytes).",
             structuredJSON: try Self.encodeJSON(payload),
             evidenceCoordinates: []
         )

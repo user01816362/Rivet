@@ -6,8 +6,8 @@ import RivetCore
 extension WorkspaceStore {
     // MARK: - Build Comparison, Pinning, Reports & Vela Handoff
 
-    /// Runs `ArtifactInventoryEngine` (if not cached), indexes evidence via `EvidenceSearchIndex`,
-    /// and computes a deterministic `BuildComparisonReport` via `BuildComparisonEngine.compare`.
+    /// Runs `ArtifactInventoryEngine` (using version-keyed cache), indexes evidence,
+    /// and loads or computes a version-keyed `BuildComparisonReport` under `Evidence/Comparisons/`.
     func compareSelectedBuilds() async throws -> BuildComparisonReport {
         guard var project = activeProject, let layout = activeLayout() else {
             throw WorkspaceStoreError.noActiveProject
@@ -19,17 +19,27 @@ extension WorkspaceStore {
         }
 
         let cachedInventories = inventories
+        let unpackedRoot = unpackedBinariesRootURL
         let result = try await Task.detached(priority: .userInitiated) {
             let baseInv = try Self.ensureInventoryAndIndex(
                 for: baselineOrig,
                 cached: cachedInventories[baselineOrig.digest],
-                layout: layout
+                layout: layout,
+                unpackedRoot: unpackedRoot
             )
             let candInv = try Self.ensureInventoryAndIndex(
                 for: candidateOrig,
                 cached: cachedInventories[candidateOrig.digest],
-                layout: layout
+                layout: layout,
+                unpackedRoot: unpackedRoot
             )
+            if let cachedReport = Self.loadComparison(
+                baselineDigest: baseInv.artifactDigest,
+                candidateDigest: candInv.artifactDigest,
+                in: layout
+            ) {
+                return (baseInv, candInv, cachedReport)
+            }
             let report = BuildComparisonEngine.compare(baseline: baseInv, candidate: candInv)
             try? Self.saveComparison(report, in: layout)
             return (baseInv, candInv, report)
@@ -44,16 +54,19 @@ extension WorkspaceStore {
             project.activeBaselineDigest = baselineOrig.digest
             project.activeCandidateDigest = candidateOrig.digest
             project.updatedAt = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
-            try? layout.saveDescriptor(project)
-            activeProject = project
-            upsertProjectInList(project)
+            let updatedProject = project
+            Task.detached(priority: .utility) {
+                try? layout.saveDescriptor(updatedProject)
+            }
+            activeProject = updatedProject
+            upsertProjectInList(updatedProject)
         }
 
         await refreshProjectFiles()
         return result.2
     }
 
-    /// Pins a verified finding with optional `EvidenceCoordinate` to `Sessions/pinned-findings.json`.
+    /// Pins a verified finding with optional `EvidenceCoordinate` to `Sessions/pinned-findings.json` off `@MainActor`.
     func pinFinding(title: String, summary: String, coordinate: EvidenceCoordinate?) {
         guard let project = activeProject, let layout = activeLayout() else { return }
         let record = PinnedFindingRecord(
@@ -63,14 +76,20 @@ extension WorkspaceStore {
             coordinate: coordinate
         )
         pinnedFindings.insert(record, at: 0)
-        try? Self.savePinnedFindings(pinnedFindings, in: layout)
+        let snapshot = pinnedFindings
+        Task.detached(priority: .utility) {
+            try? Self.savePinnedFindings(snapshot, in: layout)
+        }
     }
 
-    /// Removes a pinned finding by ID and updates `Sessions/pinned-findings.json`.
+    /// Removes a pinned finding by ID and updates `Sessions/pinned-findings.json` off `@MainActor`.
     func unpinFinding(id: String) {
         guard let layout = activeLayout() else { return }
         pinnedFindings.removeAll { $0.id == id }
-        try? Self.savePinnedFindings(pinnedFindings, in: layout)
+        let snapshot = pinnedFindings
+        Task.detached(priority: .utility) {
+            try? Self.savePinnedFindings(snapshot, in: layout)
+        }
     }
 
     /// Exports a self-contained reproducible report folder (`report.md`, `evidence.jsonl`, `manifest.json`).
@@ -88,19 +107,22 @@ extension WorkspaceStore {
         let cachedInventories = inventories
         let existingComparison = latestComparison
         let candidateOrig = pair.candidate
+        let unpackedRoot = unpackedBinariesRootURL
 
         let exported = try await Task.detached(priority: .userInitiated) {
             let baseInv = try Self.ensureInventoryAndIndex(
                 for: baselineOrig,
                 cached: cachedInventories[baselineOrig.digest],
-                layout: layout
+                layout: layout,
+                unpackedRoot: unpackedRoot
             )
             let candInv: ArtifactInventory?
             if let candidateOrig {
                 candInv = try Self.ensureInventoryAndIndex(
                     for: candidateOrig,
                     cached: cachedInventories[candidateOrig.digest],
-                    layout: layout
+                    layout: layout,
+                    unpackedRoot: unpackedRoot
                 )
             } else {
                 candInv = nil
@@ -110,7 +132,8 @@ extension WorkspaceStore {
             if let candInv {
                 if let existing = existingComparison,
                    existing.baselineDigest == baseInv.artifactDigest,
-                   existing.candidateDigest == candInv.artifactDigest {
+                   existing.candidateDigest == candInv.artifactDigest,
+                   existing.parserVersion == RivetAnalysisConstants.parserVersion {
                     comparison = existing
                 } else {
                     comparison = BuildComparisonEngine.compare(baseline: baseInv, candidate: candInv)
@@ -181,33 +204,31 @@ extension WorkspaceStore {
         return receipt
     }
 
-    /// Updates project-level network opt-out and default retention settings atomically.
+    /// Updates project-level network opt-out and default retention settings atomically off `@MainActor`.
     func updateProjectSettings(networkOptOut: Bool, defaultRetention: String) {
         guard var project = activeProject, let layout = activeLayout() else { return }
         project.networkOptOut = networkOptOut
         project.defaultRetention = defaultRetention
         project.updatedAt = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
-        do {
-            try layout.saveDescriptor(project)
-            activeProject = project
-            upsertProjectInList(project)
-        } catch {
-            lastError = error.localizedDescription
+        let updated = project
+        activeProject = updated
+        upsertProjectInList(updated)
+        Task.detached(priority: .utility) {
+            try? layout.saveDescriptor(updated)
         }
     }
 
-    /// Updates baseline/candidate selection explicitly for side-by-side comparison.
+    /// Updates baseline/candidate selection explicitly for side-by-side comparison off `@MainActor`.
     func setComparisonDigests(baselineDigest: String?, candidateDigest: String?) {
         guard var project = activeProject, let layout = activeLayout() else { return }
         project.activeBaselineDigest = baselineDigest
         project.activeCandidateDigest = candidateDigest
         project.updatedAt = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
-        do {
-            try layout.saveDescriptor(project)
-            activeProject = project
-            upsertProjectInList(project)
-        } catch {
-            lastError = error.localizedDescription
+        let updated = project
+        activeProject = updated
+        upsertProjectInList(updated)
+        Task.detached(priority: .utility) {
+            try? layout.saveDescriptor(updated)
         }
     }
 
@@ -219,17 +240,31 @@ extension WorkspaceStore {
         inventories[result.candidateInventory.artifactDigest] = result.candidateInventory
 
         if let layout = activeLayout() {
-            try? Self.saveInventoryJSON(result.baselineInventory, in: layout)
-            try? Self.saveInventoryJSON(result.candidateInventory, in: layout)
-            try? Self.saveComparison(result.comparison, in: layout)
-            if let refreshedOriginals = try? layout.listOriginals() {
+            let baseInv = result.baselineInventory
+            let candInv = result.candidateInventory
+            let comparison = result.comparison
+            let refreshed = await Task.detached(priority: .utility) {
+                if !Self.inventoryFileExists(digest: baseInv.artifactDigest, in: layout) {
+                    try? Self.saveInventoryJSON(baseInv, in: layout)
+                }
+                if !Self.inventoryFileExists(digest: candInv.artifactDigest, in: layout) {
+                    try? Self.saveInventoryJSON(candInv, in: layout)
+                }
+                try? Self.saveComparison(comparison, in: layout)
+                let origs = try? layout.listOriginals()
+                let desc = try? layout.loadDescriptor()
+                let reports = Self.scanExportedReports(in: layout)
+                return (origs, desc, reports)
+            }.value
+
+            if let refreshedOriginals = refreshed.0 {
                 originals = refreshedOriginals
             }
-            if let refreshedDescriptor = try? layout.loadDescriptor() {
+            if let refreshedDescriptor = refreshed.1 {
                 activeProject = refreshedDescriptor
                 upsertProjectInList(refreshedDescriptor)
             }
-            exportedReports = Self.scanExportedReports(in: layout)
+            exportedReports = refreshed.2
         }
         await refreshProjectFiles()
     }

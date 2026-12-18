@@ -67,34 +67,73 @@ public struct SyntaxHighlightResult: Codable, Hashable, Sendable {
     }
 }
 
-/// Cancellable off-main-thread syntax highlighter with bounded LRU-style cache keyed by
-/// `(language, appearance, contentHash)`.
+/// Thread-safe one-shot release guard preventing double-decrement of coalesced waiter counts.
+private final class WaiterReleaseLatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var released = false
+
+    func tryAcquireRelease() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if released { return false }
+        released = true
+        return true
+    }
+}
+
+/// Cancellable off-main-thread syntax highlighter with true LRU entry & byte-budget eviction,
+/// plain-text fallback bypass (never pins huge raw strings in heap), and in-flight request coalescing.
 public actor SyntaxHighlightCache {
     /// Maximum UTF-8 byte size eligible for syntax highlighting (64 KiB); larger buffers fall back to plain text immediately.
     public static let maxHighlightByteCount: Int = 65_536
 
-    private struct ActiveHighlightTask {
+    /// Default total cached UTF-8 byte budget across all stored highlight entries (8 MiB).
+    public static let defaultMaxTotalBytes: Int = 8 * 1024 * 1024
+
+    private struct ActiveBlockTask {
         let token: UInt64
         let task: Task<SyntaxHighlightResult, Error>
     }
 
+    private struct InFlightEntry {
+        let id: UInt64
+        let task: Task<SyntaxHighlightResult, Error>
+        var waiterCount: Int
+    }
+
     private let maxEntries: Int
+    public let maxTotalBytes: Int
+
     private var entries: [SyntaxHighlightKey: SyntaxHighlightResult] = [:]
-    private var insertionOrder: [SyntaxHighlightKey] = []
-    private var activeBlockTasks: [String: ActiveHighlightTask] = [:]
+    private var entryBytes: [SyntaxHighlightKey: Int] = [:]
+    private var lruOrder: [SyntaxHighlightKey] = []
+    private var currentTotalBytes: Int = 0
+
+    private var activeBlockTasks: [String: ActiveBlockTask] = [:]
+    private var inFlightByKey: [SyntaxHighlightKey: InFlightEntry] = [:]
     private var nextTaskToken: UInt64 = 1
 
-    public init(maxEntries: Int = 256) {
+    public init(
+        maxEntries: Int = 256,
+        maxTotalBytes: Int = SyntaxHighlightCache.defaultMaxTotalBytes
+    ) {
         self.maxEntries = max(1, maxEntries)
+        self.maxTotalBytes = max(1, maxTotalBytes)
     }
 
     public var cachedCount: Int {
         entries.count
     }
 
+    public var cachedByteCount: Int {
+        currentTotalBytes
+    }
+
     public func clearCache() {
         entries.removeAll()
-        insertionOrder.removeAll()
+        entryBytes.removeAll()
+        lruOrder.removeAll()
+        currentTotalBytes = 0
     }
 
     public func cancelHighlight(forBlockID blockID: String) {
@@ -112,7 +151,7 @@ public actor SyntaxHighlightCache {
     }
 
     /// Highlights `code` for `blockID`, cancelling any superseded in-flight highlight for the same block
-    /// (such as a theme switch or updated streaming code block).
+    /// (such as a theme switch or updated streaming code block) while coalescing identical concurrent keys.
     public func highlight(
         blockID: String,
         code: String,
@@ -122,35 +161,29 @@ public actor SyntaxHighlightCache {
         activeBlockTasks[blockID]?.task.cancel()
 
         let normalizedLanguage = SyntaxTokenizer.canonicalLanguage(for: language)
-        let hash = Self.contentHash(for: code)
-        let key = SyntaxHighlightKey(
-            language: normalizedLanguage ?? (language?.lowercased() ?? "plain"),
-            appearance: appearance,
-            contentHash: hash
-        )
+        let key = makeKey(code: code, language: language, normalizedLanguage: normalizedLanguage, appearance: appearance)
 
         if let cached = entries[key] {
             activeBlockTasks.removeValue(forKey: blockID)
+            touchLRU(key)
             return cached
         }
 
-        let token = nextTaskToken
-        nextTaskToken &+= 1
-        let task = Task.detached(priority: .userInitiated) {
-            try Self.computeResult(
+        let token = allocateToken()
+        let blockTask = Task<SyntaxHighlightResult, Error> {
+            try await self.coalescedHighlight(
                 code: code,
                 canonicalLanguage: normalizedLanguage,
                 key: key
             )
         }
-        activeBlockTasks[blockID] = ActiveHighlightTask(token: token, task: task)
+        activeBlockTasks[blockID] = ActiveBlockTask(token: token, task: blockTask)
 
         do {
-            let result = try await task.value
+            let result = try await blockTask.value
             if activeBlockTasks[blockID]?.token == token {
                 activeBlockTasks.removeValue(forKey: blockID)
             }
-            store(result, for: key)
             return result
         } catch {
             if activeBlockTasks[blockID]?.token == token {
@@ -160,44 +193,165 @@ public actor SyntaxHighlightCache {
         }
     }
 
-    /// Highlights `code` off the main thread without block-ID superseding.
+    /// Highlights `code` off the main thread without block-ID superseding, coalescing identical concurrent keys.
     public func highlight(
         code: String,
         language: String?,
         appearance: CodeAppearance
     ) async throws -> SyntaxHighlightResult {
         let normalizedLanguage = SyntaxTokenizer.canonicalLanguage(for: language)
-        let hash = Self.contentHash(for: code)
-        let key = SyntaxHighlightKey(
-            language: normalizedLanguage ?? (language?.lowercased() ?? "plain"),
-            appearance: appearance,
-            contentHash: hash
-        )
+        let key = makeKey(code: code, language: language, normalizedLanguage: normalizedLanguage, appearance: appearance)
 
         if let cached = entries[key] {
+            touchLRU(key)
             return cached
         }
 
-        let result = try await Task.detached(priority: .userInitiated) {
-            try Self.computeResult(
-                code: code,
-                canonicalLanguage: normalizedLanguage,
-                key: key
-            )
-        }.value
+        return try await coalescedHighlight(
+            code: code,
+            canonicalLanguage: normalizedLanguage,
+            key: key
+        )
+    }
+
+    // MARK: - Coalescing & True LRU Storage
+
+    private func coalescedHighlight(
+        code: String,
+        canonicalLanguage: String?,
+        key: SyntaxHighlightKey
+    ) async throws -> SyntaxHighlightResult {
+        if let cached = entries[key] {
+            touchLRU(key)
+            return cached
+        }
+
+        // Fast-path plain-text fallbacks (>64 KiB or unsupported language) without caching or coalescing heap buffers.
+        if code.utf8.count > Self.maxHighlightByteCount || (canonicalLanguage == nil && !code.isEmpty) {
+            return try Self.computeResult(code: code, canonicalLanguage: canonicalLanguage, key: key)
+        }
+
+        let sharedID: UInt64
+        let sharedTask: Task<SyntaxHighlightResult, Error>
+        if var existing = inFlightByKey[key] {
+            existing.waiterCount += 1
+            inFlightByKey[key] = existing
+            sharedID = existing.id
+            sharedTask = existing.task
+        } else {
+            let newID = allocateToken()
+            let detached = Task.detached(priority: .userInitiated) {
+                try Self.computeResult(
+                    code: code,
+                    canonicalLanguage: canonicalLanguage,
+                    key: key
+                )
+            }
+            inFlightByKey[key] = InFlightEntry(id: newID, task: detached, waiterCount: 1)
+            sharedID = newID
+            sharedTask = detached
+        }
+
+        let latch = WaiterReleaseLatch()
+        return try await withTaskCancellationHandler {
+            do {
+                let result = try await sharedTask.value
+                if latch.tryAcquireRelease() {
+                    completeWaiter(for: key, inFlightID: sharedID, result: result)
+                }
+                try Task.checkCancellation()
+                return result
+            } catch {
+                if latch.tryAcquireRelease() {
+                    cancelWaiter(for: key, inFlightID: sharedID)
+                }
+                throw error
+            }
+        } onCancel: {
+            if latch.tryAcquireRelease() {
+                Task { await self.cancelWaiter(for: key, inFlightID: sharedID) }
+            }
+        }
+    }
+
+    private func completeWaiter(
+        for key: SyntaxHighlightKey,
+        inFlightID: UInt64,
+        result: SyntaxHighlightResult
+    ) {
+        if inFlightByKey[key]?.id == inFlightID {
+            inFlightByKey.removeValue(forKey: key)
+        }
         store(result, for: key)
-        return result
+    }
+
+    private func cancelWaiter(for key: SyntaxHighlightKey, inFlightID: UInt64) {
+        guard var entry = inFlightByKey[key], entry.id == inFlightID else { return }
+        entry.waiterCount -= 1
+        if entry.waiterCount <= 0 {
+            inFlightByKey.removeValue(forKey: key)
+            entry.task.cancel()
+        } else {
+            inFlightByKey[key] = entry
+        }
     }
 
     private func store(_ result: SyntaxHighlightResult, for key: SyntaxHighlightKey) {
-        if entries[key] == nil {
-            insertionOrder.append(key)
+        // Never cache plain-text fallback results (prevents multi-MiB raw strings from pinning heap).
+        guard !result.usedPlainTextFallback else { return }
+
+        let byteCost = Self.estimatedByteCost(of: result)
+        guard byteCost <= maxTotalBytes else { return }
+
+        if let previousBytes = entryBytes[key] {
+            currentTotalBytes = max(0, currentTotalBytes - previousBytes)
         }
         entries[key] = result
-        while entries.count > maxEntries, !insertionOrder.isEmpty {
-            let oldest = insertionOrder.removeFirst()
+        entryBytes[key] = byteCost
+        currentTotalBytes += byteCost
+        touchLRU(key)
+
+        while (entries.count > maxEntries || currentTotalBytes > maxTotalBytes), !lruOrder.isEmpty {
+            let oldest = lruOrder.removeFirst()
             entries.removeValue(forKey: oldest)
+            if let evictedBytes = entryBytes.removeValue(forKey: oldest) {
+                currentTotalBytes = max(0, currentTotalBytes - evictedBytes)
+            }
         }
+    }
+
+    private func touchLRU(_ key: SyntaxHighlightKey) {
+        if let idx = lruOrder.firstIndex(of: key) {
+            lruOrder.remove(at: idx)
+        }
+        lruOrder.append(key)
+    }
+
+    private func allocateToken() -> UInt64 {
+        let token = nextTaskToken
+        nextTaskToken &+= 1
+        return token
+    }
+
+    private func makeKey(
+        code: String,
+        language: String?,
+        normalizedLanguage: String?,
+        appearance: CodeAppearance
+    ) -> SyntaxHighlightKey {
+        SyntaxHighlightKey(
+            language: normalizedLanguage ?? (language?.lowercased() ?? "plain"),
+            appearance: appearance,
+            contentHash: Self.contentHash(for: code)
+        )
+    }
+
+    private static func estimatedByteCost(of result: SyntaxHighlightResult) -> Int {
+        var bytes = 0
+        for span in result.spans {
+            bytes += span.text.utf8.count
+        }
+        return max(1, bytes)
     }
 
     private nonisolated static func computeResult(

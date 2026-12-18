@@ -53,13 +53,28 @@ struct SafeZipArchiveReaderTests {
         }
     }
 
-    @Test("Rejects zip bombs exceeding compression ratio or expanded size cap")
-    func rejectsZipBombs() throws {
+    @Test("Allows small high-ratio plist (< 1 MiB) while rejecting > 1 MiB zip bombs and expanded size caps")
+    func rejectsZipBombsAndAllowsSmallPlists() throws {
         let tempDir = makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        // 256 KiB of zeros compresses down to ~260 bytes (~1000x ratio > 100x limit)
-        let zeros = Data(repeating: 0x00, count: 256 * 1024)
+        // 1. Legitimate small high-ratio XML plist (< 1 MiB, > 100x ratio) MUST pass
+        let padding = String(repeating: " ", count: 200 * 1024)
+        let smallPlist = Data("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>Pad</key><string>\(padding)</string></dict></plist>".utf8)
+        let smallZip = try MinimalZipBuilder.buildArchive(entries: [
+            (path: "Payload/App.app/Info.plist", data: smallPlist, compress: true)
+        ])
+        let smallURL = tempDir.appendingPathComponent("small-plist.ipa")
+        try smallZip.write(to: smallURL)
+
+        let smallReader = try SafeZipArchiveReader(url: smallURL)
+        let smallListing = try smallReader.listEntries()
+        #expect(smallListing.entries.count == 1)
+        let readBack = try smallReader.readEntry(atPath: "Payload/App.app/Info.plist")
+        #expect(readBack == smallPlist)
+
+        // 2. True > 1 MiB zip bomb (2 MiB of zeros, ~1000x ratio) MUST fail
+        let zeros = Data(repeating: 0x00, count: 2 * 1024 * 1024)
         let bombZip = try MinimalZipBuilder.buildArchive(entries: [
             (path: "bomb.bin", data: zeros, compress: true)
         ])
@@ -71,7 +86,7 @@ struct SafeZipArchiveReaderTests {
             _ = try defaultReader.listEntries()
         }
 
-        // Expanded size cap check on normal high-entropy entry
+        // 3. Expanded size cap check on normal high-entropy entry
         let payload = MachOFixtureBuilder.deterministicBytes(count: 4_096, seed: 42)
         let normalZip = try MinimalZipBuilder.buildArchive(entries: [
             (path: "data.bin", data: payload, compress: false)
@@ -83,6 +98,77 @@ struct SafeZipArchiveReaderTests {
         let tightReader = try SafeZipArchiveReader(url: normalURL, limits: tightLimits)
         #expect(throws: RivetAnalysisError.zipExpandedSizeExceeded(expandedBytes: 4_096, limit: 1_024)) {
             _ = try tightReader.listEntries()
+        }
+    }
+
+    @Test("Streams entries directly to disk with extractEntryToFile and verifies CRC32, symlinks, and duplicates")
+    func streamsToFileAndEnforcesHardening() throws {
+        let tempDir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Multi-chunk (> 64 KiB) deflated and stored entries
+        let bigPayload = MachOFixtureBuilder.deterministicBytes(count: 180_000, seed: 0xC0FFEE)
+        let storedPayload = MachOFixtureBuilder.deterministicBytes(count: 90_000, seed: 0xBEEF)
+        let archiveData = try MinimalZipBuilder.buildArchive(entries: [
+            (path: "Payload/App.app/BigBinary", data: bigPayload, compress: true),
+            (path: "Payload/App.app/Stored.dat", data: storedPayload, compress: false),
+            (path: "Payload/App.app/Dup.txt", data: Data("first".utf8), compress: false),
+            (path: "Payload/App.app/Dup.txt", data: Data("second".utf8), compress: false)
+        ])
+        let zipURL = tempDir.appendingPathComponent("stream.ipa")
+        try archiveData.write(to: zipURL)
+
+        let reader = try SafeZipArchiveReader(url: zipURL)
+        let listing = try reader.listEntries()
+        #expect(listing.warnings.contains { $0.code == "zip.duplicate-entry" && $0.relativePath == "Payload/App.app/Dup.txt" })
+
+        let bigEntry = try #require(listing.entries.first { $0.path == "Payload/App.app/BigBinary" })
+        let outBigURL = tempDir.appendingPathComponent("out-big.bin")
+        let writtenBig = try reader.extractEntryToFile(bigEntry, destinationURL: outBigURL)
+        #expect(writtenBig == UInt64(bigPayload.count))
+        #expect(try Data(contentsOf: outBigURL) == bigPayload)
+
+        let storedEntry = try #require(listing.entries.first { $0.path == "Payload/App.app/Stored.dat" })
+        let outStoredURL = tempDir.appendingPathComponent("out-stored.bin")
+        let writtenStored = try reader.extractEntryToFile(storedEntry, destinationURL: outStoredURL)
+        #expect(writtenStored == UInt64(storedPayload.count))
+        #expect(try Data(contentsOf: outStoredURL) == storedPayload)
+
+        // Reject symlink entry in readEntry and extractEntryToFile
+        let symlinkEntry = ZipEntryRecord(
+            path: "Payload/App.app/Link",
+            compressedSize: 4,
+            uncompressedSize: 4,
+            compressionMethod: 0,
+            crc32: 0,
+            isEncrypted: false,
+            isDirectory: false,
+            localHeaderOffset: 0,
+            externalAttributes: UInt32(0o120777) << 16
+        )
+        #expect(symlinkEntry.isSymlink)
+        #expect(throws: RivetAnalysisError.zipSymlinkEntry(path: "Payload/App.app/Link")) {
+            _ = try reader.readEntry(symlinkEntry)
+        }
+        #expect(throws: RivetAnalysisError.zipSymlinkEntry(path: "Payload/App.app/Link")) {
+            _ = try reader.extractEntryToFile(symlinkEntry, destinationURL: tempDir.appendingPathComponent("never.bin"))
+        }
+
+        // Verify CRC == 0 bypass is closed (non-empty entry with zeroed CRC must fail)
+        let badCRCEntry = ZipEntryRecord(
+            path: storedEntry.path,
+            compressedSize: storedEntry.compressedSize,
+            uncompressedSize: storedEntry.uncompressedSize,
+            compressionMethod: storedEntry.compressionMethod,
+            crc32: 0,
+            isEncrypted: false,
+            isDirectory: false,
+            localHeaderOffset: storedEntry.localHeaderOffset,
+            externalAttributes: storedEntry.externalAttributes,
+            generalPurposeFlags: 0
+        )
+        #expect(throws: RivetAnalysisError.self) {
+            _ = try reader.readEntry(badCRCEntry)
         }
     }
 

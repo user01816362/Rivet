@@ -6,12 +6,8 @@ import RivetCore
 import RivetWorkbench
 
 extension ChatViewModel {
-    // MARK: - End-to-End Atlas Acceptance Workflow
+    // MARK: - End-to-End Atlas Acceptance Workflow & Offline Deterministic Commands
 
-    /// Runs the real deterministic 5-step **Atlas Build 48 → 49** acceptance workflow:
-    /// fingerprints immutable originals, builds FTS5 index, compares compressed & expanded deltas,
-    /// checkpoints `Source/` & proposes `AtlasConfig.swift` fix, runs honest build preflight +
-    /// MathProof verification, and exports a reproducible report bundle.
     func runAtlasAcceptanceScenario(
         workspace: WorkspaceStore,
         activity: ActivityViewModel,
@@ -55,10 +51,7 @@ extension ChatViewModel {
                 taskStore: taskStore
             )
         }
-
-        activity.registerActiveJobCancellation {
-            job.cancel()
-        }
+        activity.registerActiveJobCancellation { job.cancel() }
 
         do {
             let result = try await job.value
@@ -79,7 +72,6 @@ extension ChatViewModel {
                     relativePath: result.candidateOriginal.relativePath
                 )
             ]
-
             if let fix = result.proposedFix {
                 cards.append(
                     ChatInlineCard(
@@ -92,7 +84,6 @@ extension ChatViewModel {
                     )
                 )
             }
-
             cards.append(
                 ChatInlineCard(
                     id: "report-\(result.task.id)",
@@ -109,38 +100,24 @@ extension ChatViewModel {
                 summary: "Atlas comparison verified: compressed \(signedBytes(result.comparison.sizeDelta.compressedDeltaBytes)), expanded \(signedBytes(result.comparison.sizeDelta.expandedDeltaBytes)).",
                 evidenceIDs: [result.baselineOriginal.digest, result.candidateOriginal.digest]
             )
-
             await streamAndCommitReply(markdown: result.summaryMarkdown, cards: cards)
         } catch {
             activity.registerActiveJobCancellation(nil)
             isJobRunning = false
             await activity.refreshTasks()
-            if error is CancellationError {
-                return
-            }
+            if error is CancellationError { return }
             lastFailedPrompt = goal
             lastError = error.localizedDescription
-            await streamAndCommitReply(
-                markdown: "Investigation stopped with an error: \(error.localizedDescription)",
-                cards: []
-            )
+            await streamAndCommitReply(markdown: "Investigation stopped with an error: \(error.localizedDescription)", cards: [])
         }
     }
 
-    // MARK: - Focused Source Fix & Verified Checkpoint Restore
-
-    /// Creates a verified APFS-first checkpoint of `Source/`, applies the focused `AtlasConfig.swift`
-    /// change (`embedDebugSymbolsBlob = false`), computes the Myers unified diff, and reports it in chat.
-    func applyProposedAtlasFix(
-        workspace: WorkspaceStore,
-        inspector: InspectorViewModel
-    ) async {
+    func applyProposedAtlasFix(workspace: WorkspaceStore, inspector: InspectorViewModel) async {
         guard let layout = workspace.activeLayout() else {
             lastError = "No active workspace selected."
             return
         }
         let targetRel = "Source/Sources/AtlasCore/AtlasConfig.swift"
-
         do {
             let outcome = try await Task.detached(priority: .userInitiated) {
                 let fileURL = try SafePath.resolve(relativePath: targetRel, inside: layout.rootURL)
@@ -161,11 +138,7 @@ extension ChatViewModel {
                     label: "Before AtlasConfig Fix"
                 )
                 try Data(newText.utf8).write(to: fileURL, options: [.atomic])
-                let diff = UnifiedDiffEngine.computeDiff(
-                    oldText: oldText,
-                    newText: newText,
-                    filePath: targetRel
-                )
+                let diff = UnifiedDiffEngine.computeDiff(oldText: oldText, newText: newText, filePath: targetRel)
                 let patchedSHA = try StreamingHasher.sha256Hex(ofFileAt: fileURL)
                 return (checkpoint, diff, patchedSHA)
             }.value
@@ -190,8 +163,6 @@ extension ChatViewModel {
             ```diff
             \(outcome.1.unifiedText)
             ```
-
-            Use **Restore** at any time to revert `Source/` byte-for-byte with SHA-256 verification.
             """
             recordJournalFact(
                 category: .verifiedState,
@@ -201,30 +172,18 @@ extension ChatViewModel {
             await streamAndCommitReply(markdown: markdown, cards: [card])
         } catch {
             lastError = error.localizedDescription
-            await streamAndCommitReply(
-                markdown: "Unable to apply focused source fix: \(error.localizedDescription)",
-                cards: []
-            )
+            await streamAndCommitReply(markdown: "Unable to apply focused source fix: \(error.localizedDescription)", cards: [])
         }
     }
 
-    /// Restores the most recent verified checkpoint into `Source/` and proves byte-for-byte SHA-256 identity.
-    func restoreLastCheckpoint(
-        workspace: WorkspaceStore,
-        inspector: InspectorViewModel
-    ) async {
+    func restoreLastCheckpoint(workspace: WorkspaceStore, inspector: InspectorViewModel) async {
         await inspector.refreshCheckpoints()
         guard let latest = inspector.checkpoints.first else {
-            await streamAndCommitReply(
-                markdown: "No checkpoints exist in `Changes/Checkpoints/` yet. Create a checkpoint or run an investigation before restoring.",
-                cards: []
-            )
+            await streamAndCommitReply(markdown: "No checkpoints exist in `Changes/Checkpoints/` yet.", cards: [])
             return
         }
-
         await inspector.restoreCheckpoint(latest)
         await workspace.refreshProjectFiles()
-
         if let receipt = inspector.lastRestoreReceipt {
             let statusWord = receipt.isByteIdentical ? "Verified byte-identical" : "Mismatch detected"
             let markdown = """
@@ -245,7 +204,6 @@ extension ChatViewModel {
         }
     }
 
-    /// Retries the most recent failed/interrupted durable task step or failed prompt without duplicating verified steps.
     func retryFailedStep(
         workspace: WorkspaceStore,
         activity: ActivityViewModel,
@@ -260,18 +218,86 @@ extension ChatViewModel {
             await runAtlasAcceptanceScenario(workspace: workspace, activity: activity, inspector: inspector)
             return
         }
-
         if let failedPrompt = lastFailedPrompt {
             lastFailedPrompt = nil
-            await executePrompt(
-                failedPrompt,
-                workspace: workspace,
-                activity: activity,
-                inspector: inspector,
-                aiEnabled: false
-            )
+            await executePrompt(failedPrompt, workspace: workspace, activity: activity, inspector: inspector, aiEnabled: false)
         } else {
             await runAtlasAcceptanceScenario(workspace: workspace, activity: activity, inspector: inspector)
         }
+    }
+
+    func handleExportIntent(workspace: WorkspaceStore) async {
+        do {
+            let bundle = try await workspace.exportCurrentReport()
+            let card = ChatInlineCard(
+                id: "export-\(bundle.directoryURL.lastPathComponent)",
+                kind: .taskReceipt,
+                title: "Evidence Report Exported",
+                summary: "report.md · evidence.jsonl · manifest.json",
+                relativePath: bundle.directoryURL.path
+            )
+            await streamAndCommitReply(
+                markdown: "Exported reproducible report bundle to `\(bundle.directoryURL.lastPathComponent)` with `report.md`, `evidence.jsonl`, and `manifest.json`.",
+                cards: [card]
+            )
+        } catch {
+            lastFailedPrompt = "Export report"
+            await streamAndCommitReply(markdown: "Report export failed: \(error.localizedDescription)", cards: [])
+        }
+    }
+
+    func handleSearchIntent(
+        prompt: String,
+        workspace: WorkspaceStore,
+        inspector: InspectorViewModel
+    ) async {
+        let digest = workspace.activeProject?.activeCandidateDigest
+            ?? workspace.activeProject?.activeBaselineDigest
+            ?? workspace.originals.last?.digest
+        guard let digest else {
+            await streamAndCommitReply(markdown: "Import an artifact first to search indexed evidence.", cards: [])
+            return
+        }
+        let cleaned = prompt
+            .replacingOccurrences(of: "search ", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "find ", with: "", options: .caseInsensitive)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        inspector.evidenceSearchQuery = cleaned
+        await inspector.searchEvidence(artifactDigest: digest, useScopeFilter: false)
+        if inspector.evidenceSearchResults.isEmpty {
+            await streamAndCommitReply(markdown: "No indexed evidence matched `\(cleaned)` in artifact `\(digest.prefix(12))`.", cards: [])
+            return
+        }
+        let topLines = inspector.evidenceSearchResults.prefix(8).map { record in
+            "- **\(record.title)** (`\(record.scope.rawValue)`) — `\(record.coordinate.relativePath)`"
+        }.joined(separator: "\n")
+        let fallbackNote = inspector.evidenceUsedFallback ? " (streaming JSONL fallback)" : " (SQLite FTS5)"
+        await streamAndCommitReply(markdown: "Found **\(inspector.evidenceTotalMatches)** match(es)\(fallbackNote) for `\(cleaned)`:\n\n\(topLines)", cards: [])
+    }
+
+    func resolveOriginalPair(
+        in workspace: WorkspaceStore
+    ) -> (baseline: OriginalArtifactRecord?, candidate: OriginalArtifactRecord?) {
+        let base = workspace.activeProject?.activeBaselineDigest.flatMap { d in workspace.originals.first { $0.digest == d } }
+        let cand = workspace.activeProject?.activeCandidateDigest.flatMap { d in workspace.originals.first { $0.digest == d } }
+        if let base, let cand, base.digest != cand.digest { return (base, cand) }
+        if workspace.originals.count >= 2 { return (workspace.originals[0], workspace.originals[1]) }
+        return (base ?? workspace.originals.first, nil)
+    }
+
+    func recordJournalFact(category: TaskFactCategory, summary: String, evidenceIDs: [String]) {
+        journalFacts.append(
+            TaskFactRecord(
+                id: UUID().uuidString.lowercased(),
+                category: category,
+                summary: summary,
+                evidenceIDs: evidenceIDs,
+                recordedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+            )
+        )
+    }
+
+    func signedBytes(_ delta: Int64) -> String {
+        delta >= 0 ? "+\(delta) B" : "\(delta) B"
     }
 }

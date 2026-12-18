@@ -2,8 +2,9 @@ import Foundation
 import RivetCore
 
 /// Multi-session terminal manager that keeps interactive user sessions strictly isolated from
-/// agent job sessions, persists working directories per session, bounds scrollback at 2,000 lines,
-/// supports scrollback search, and supports cooperative command interruption.
+/// agent job sessions, persists working directories per session, guards concurrent command
+/// execution via monotonic per-session execution UUID tokens, bounds scrollback (2,000 lines)
+/// and history (500 entries), supports scrollback search, and supports cooperative interruption.
 public actor TerminalSessionManager {
     private struct ManagedSession {
         var session: TerminalSession
@@ -11,9 +12,16 @@ public actor TerminalSessionManager {
         let sanitizedCustomEnvironment: [String: String]
     }
 
+    private struct ActiveExecution {
+        let token: UUID
+        let sequence: UInt64
+        let task: Task<WorkspaceStageOutcome, Error>
+    }
+
     private var managedSessions: [String: ManagedSession] = [:]
-    private var activeTasks: [String: Task<WorkspaceStageOutcome, Error>] = [:]
-    private var interruptedSessions: Set<String> = []
+    private var activeExecutions: [String: ActiveExecution] = [:]
+    private var interruptedTokens: Set<UUID> = []
+    private var nextExecutionSequence: UInt64 = 1
 
     public init() {}
 
@@ -82,16 +90,18 @@ public actor TerminalSessionManager {
     }
 
     public func closeSession(id: String) {
-        activeTasks[id]?.cancel()
-        activeTasks.removeValue(forKey: id)
-        interruptedSessions.remove(id)
+        if let active = activeExecutions.removeValue(forKey: id) {
+            interruptedTokens.insert(active.token)
+            active.task.cancel()
+        }
         managedSessions.removeValue(forKey: id)
     }
 
     // MARK: - Command Execution, Cancellation & Scrollback Search
 
     /// Executes a workspace-scoped command in `sessionID`.
-    /// Enforces strict separation: `asAgent` MUST match the session's `isAgentSession` role.
+    /// Enforces strict separation (`asAgent` MUST match `isAgentSession`) and guards against
+    /// actor reentrancy races via a monotonic per-session execution UUID token.
     public func execute(
         command: String,
         inSession sessionID: String,
@@ -108,11 +118,22 @@ public actor TerminalSessionManager {
                 sessionIsAgent: managed.session.isAgentSession
             )
         }
+        guard activeExecutions[sessionID] == nil, !managed.session.isRunningCommand else {
+            throw TerminalExecutionError.sessionBusy(sessionID: sessionID)
+        }
+
+        let executionToken = UUID()
+        let executionSeq = nextExecutionSequence
+        nextExecutionSequence &+= 1
 
         let trimmedCommand = command.trimmingCharacters(in: .whitespacesAndNewlines)
         let cwdBefore = managed.session.currentWorkingDirectory
         if !trimmedCommand.isEmpty {
             managed.session.commandHistory.append(trimmedCommand)
+            let historyOverflow = managed.session.commandHistory.count - TerminalSession.maxCommandHistoryCount
+            if historyOverflow > 0 {
+                managed.session.commandHistory.removeFirst(historyOverflow)
+            }
         }
         appendLines(
             [TerminalLine(stream: .input, text: "\(cwdBefore)$ \(command)")],
@@ -120,7 +141,6 @@ public actor TerminalSessionManager {
         )
         managed.session.isRunningCommand = true
         managedSessions[sessionID] = managed
-        interruptedSessions.remove(sessionID)
 
         let context = WorkspaceCommandContext(
             workspaceRoot: managed.workspaceRoot,
@@ -137,11 +157,26 @@ public actor TerminalSessionManager {
             try Task.checkCancellation()
             return try await WorkspaceCommandEngine.execute(commandLine: command, context: context)
         }
-        activeTasks[sessionID] = task
+        activeExecutions[sessionID] = ActiveExecution(
+            token: executionToken,
+            sequence: executionSeq,
+            task: task
+        )
 
         let outcomeResult = await task.result
-        activeTasks.removeValue(forKey: sessionID)
-        let wasInterrupted = interruptedSessions.remove(sessionID) != nil
+        let wasInterrupted = interruptedTokens.remove(executionToken) != nil
+
+        // Only clear activeExecutions and mutate session state if this exact token still owns the slot.
+        guard activeExecutions[sessionID]?.token == executionToken else {
+            return TerminalCommandResult(
+                exitCode: 130,
+                stdout: "",
+                stderr: "Session closed or superseded during execution.",
+                wasCancelled: true,
+                currentWorkingDirectory: cwdBefore
+            )
+        }
+        activeExecutions.removeValue(forKey: sessionID)
 
         guard var updated = managedSessions[sessionID] else {
             return TerminalCommandResult(
@@ -204,7 +239,10 @@ public actor TerminalSessionManager {
             let isCancellation = (error is CancellationError) || wasInterrupted
             let message = isCancellation ? "Command interrupted" : error.localizedDescription
             let stream: TerminalLineStream = isCancellation ? .system : .stderr
-            appendLines([TerminalLine(stream: stream, text: isCancellation ? "[interrupted]" : message)], to: &updated.session)
+            appendLines(
+                [TerminalLine(stream: stream, text: isCancellation ? "[interrupted]" : message)],
+                to: &updated.session
+            )
             managedSessions[sessionID] = updated
             return TerminalCommandResult(
                 exitCode: isCancellation ? 130 : 1,
@@ -219,11 +257,11 @@ public actor TerminalSessionManager {
     /// Cooperatively interrupts any currently running command in `sessionID`.
     @discardableResult
     public func interrupt(sessionID: String) -> Bool {
-        guard let task = activeTasks[sessionID] else {
+        guard let active = activeExecutions[sessionID] else {
             return false
         }
-        interruptedSessions.insert(sessionID)
-        task.cancel()
+        interruptedTokens.insert(active.token)
+        active.task.cancel()
         return true
     }
 

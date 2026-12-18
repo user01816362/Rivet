@@ -4,11 +4,11 @@ import SwiftUI
 
 /// Browses the active project's canonical 8 workspace folders (`Originals`, `Source`, `Evidence`,
 /// `Environments`, `Changes`, `Builds`, `Reports`, `Sessions`) with folder filter chips,
-/// immutable `Originals/` indicators, search, and object-anchored inspector routing.
+/// immutable `Originals/` indicators, search, iOS 27 `swipeActionsContainer()` quick actions,
+/// and object-anchored inspector routing.
 struct ProjectFilesView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.locale) private var locale
 
     @ScaledMetric(relativeTo: .footnote) private var contentPadding: CGFloat = 14
 
@@ -102,9 +102,7 @@ struct ProjectFilesView: View {
 
     @ViewBuilder
     private func actionButtons(palette: RivetPalette) -> some View {
-        Button {
-            onImportFile()
-        } label: {
+        Button(action: onImportFile) {
             Label("Import", systemImage: "square.and.arrow.down")
                 .font(.caption.weight(.semibold))
         }
@@ -112,9 +110,7 @@ struct ProjectFilesView: View {
         .controlSize(.small)
 
         Button {
-            Task {
-                await appState.workspaceStore.refreshProjectFiles()
-            }
+            Task { await appState.workspaceStore.refreshProjectFiles() }
         } label: {
             Image(systemName: "arrow.clockwise")
                 .font(.caption.weight(.semibold))
@@ -202,7 +198,7 @@ struct ProjectFilesView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - File List
+    // MARK: - File List (with iOS 27 .swipeActionsContainer())
 
     @ViewBuilder
     private func filesListContent(palette: RivetPalette) -> some View {
@@ -235,6 +231,7 @@ struct ProjectFilesView: View {
                 }
                 .padding(contentPadding)
             }
+            .swipeActionsContainer()
         }
     }
 
@@ -246,7 +243,7 @@ struct ProjectFilesView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: iconForFolder(folder))
+                Image(systemName: ProjectFileRowView.iconForFolder(folder))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.secondaryText)
                     .accessibilityHidden(true)
@@ -283,7 +280,14 @@ struct ProjectFilesView: View {
                 .overlay { palette.hairline }
 
             ForEach(files) { file in
-                fileRow(file, palette: palette)
+                ProjectFileRowView(
+                    file: file,
+                    palette: palette,
+                    onInspect: { openFileInMatchingInspector(file) },
+                    onOpenHex: { openFileInHexInspector(file) },
+                    onAttachToChat: { attachFileToChat(file) }
+                )
+
                 if file.id != files.last?.id {
                     Divider()
                         .overlay { palette.hairline }
@@ -291,53 +295,6 @@ struct ProjectFilesView: View {
             }
         }
         .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
-    }
-
-    @ViewBuilder
-    private func fileRow(_ file: ProjectFileEntry, palette: RivetPalette) -> some View {
-        let byteStyle = ByteCountFormatStyle(style: .file).locale(locale)
-        let formattedSize = Int64(clamping: file.byteSize).formatted(byteStyle)
-
-        Button {
-            openFileInMatchingInspector(file)
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: iconForFile(file))
-                    .font(.subheadline)
-                    .foregroundStyle(palette.graphiteAccent)
-                    .frame(width: 22)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(file.name)
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(palette.primaryText)
-                        .lineLimit(1)
-
-                    Text(verbatim: file.relativePath)
-                        .font(.caption2)
-                        .foregroundStyle(palette.secondaryText)
-                        .lineLimit(1)
-                        .rivetTechnicalLTR()
-                }
-
-                Spacer(minLength: 6)
-
-                Text(verbatim: formattedSize)
-                    .font(.caption2)
-                    .monospacedDigit()
-                    .foregroundStyle(palette.tertiaryText)
-
-                Image(systemName: "chevron.forward")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(palette.tertiaryText)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Filtering & Inspector Routing
@@ -357,20 +314,37 @@ struct ProjectFilesView: View {
         }
     }
 
-    private func openFileInMatchingInspector(_ file: ProjectFileEntry) {
-        if file.folder == .originals {
-            if let orig = appState.workspaceStore.originals.first(where: { $0.relativePath == file.relativePath }) {
-                appState.openInspector(.machO(artifactDigest: orig.digest))
-                return
-            }
-            let parts = file.relativePath.split(separator: "/")
-            if parts.count >= 2 {
-                let digest = String(parts[1])
-                if appState.workspaceStore.originals.contains(where: { $0.digest == digest }) {
-                    appState.openInspector(.machO(artifactDigest: digest))
-                    return
+    private func attachFileToChat(_ file: ProjectFileEntry) {
+        if !appState.chatViewModel.attachedPaths.contains(file.relativePath) {
+            appState.chatViewModel.attachedPaths.append(file.relativePath)
+            appState.chatViewModel.persistSession()
+        }
+        appState.selectedSegment = .chat
+    }
+
+    private func openFileInHexInspector(_ file: ProjectFileEntry) {
+        if file.folder == .originals,
+           let orig = resolveOriginal(for: file),
+           let firstBinary = appState.workspaceStore.inventories[orig.digest]?.binaries.first {
+            Task {
+                if let unpackedURL = await appState.workspaceStore.resolveUnpackedBinaryURL(
+                    artifactDigest: orig.digest,
+                    binaryRelativePath: firstBinary.relativePath
+                ) {
+                    appState.openInspector(.hexPatch(relativePath: unpackedURL.path))
+                } else {
+                    appState.openInspector(.machO(artifactDigest: orig.digest))
                 }
             }
+            return
+        }
+        appState.openInspector(.hexPatch(relativePath: file.relativePath))
+    }
+
+    private func openFileInMatchingInspector(_ file: ProjectFileEntry) {
+        if file.folder == .originals, let orig = resolveOriginal(for: file) {
+            appState.openInspector(.machO(artifactDigest: orig.digest))
+            return
         }
         if file.folder == .reports {
             appState.openInspector(.report(reportID: file.id))
@@ -390,28 +364,15 @@ struct ProjectFilesView: View {
         }
     }
 
-    private func iconForFolder(_ folder: WorkspaceFolder) -> String {
-        switch folder {
-        case .originals: return "lock.doc"
-        case .source: return "chevron.left.forwardslash.chevron.right"
-        case .evidence: return "cpu"
-        case .environments: return "shippingbox"
-        case .changes: return "clock.arrow.circlepath"
-        case .builds: return "hammer"
-        case .reports: return "doc.text.magnifyingglass"
-        case .sessions: return "bubble.left.and.text.bubble.right"
+    private func resolveOriginal(for file: ProjectFileEntry) -> OriginalArtifactRecord? {
+        if let exact = appState.workspaceStore.originals.first(where: { $0.relativePath == file.relativePath }) {
+            return exact
         }
-    }
-
-    private func iconForFile(_ file: ProjectFileEntry) -> String {
-        let ext = (file.name as NSString).pathExtension.lowercased()
-        switch ext {
-        case "ipa", "zip": return "archivebox"
-        case "dylib", "o", "a", "bin": return "number.square"
-        case "swift", "c", "h", "m", "cpp": return "doc.text"
-        case "md": return "doc.richtext"
-        case "json", "jsonl", "plist": return "curlybraces"
-        default: return "doc"
+        let parts = file.relativePath.split(separator: "/")
+        if parts.count >= 2 {
+            let digest = String(parts[1])
+            return appState.workspaceStore.originals.first(where: { $0.digest == digest })
         }
+        return nil
     }
 }

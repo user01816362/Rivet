@@ -4,9 +4,9 @@ import RivetCore
 import RivetDesignSystem
 import SwiftUI
 
-/// Multiline project chat composer supporting multi-file attachments, build comparison & selection
-/// context chips, editable voice dictation drafts (never auto-sent), AI-Off offline deterministic
-/// mode banner, and AX1–AX5 accessible Send / Queue / Stop Generation / Stop Job controls.
+/// Multiline project chat composer supporting multi-file attachments, structured coordinate &
+/// selection context chips, live editable voice dictation drafts (never auto-sent), AI-Off
+/// offline deterministic mode banner, and AX1–AX5 accessible Send / Queue / Stop controls.
 struct ChatComposerView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -27,14 +27,18 @@ struct ChatComposerView: View {
                 aiOffOfflineBanner(palette: palette)
             }
 
+            if let toolNote = bindableChat.liveToolActivityNote, !toolNote.isEmpty {
+                toolActivityStrip(toolNote, palette: palette)
+            }
+
             if bindableChat.isDictating {
-                VoiceDictationDraftBanner(appState: appState)
+                LiveVoiceDictationBanner(appState: appState)
             } else if let note = bindableChat.dictationStatusNote, !note.isEmpty {
                 dictationNoticeStrip(note, palette: palette)
             }
 
-            if !bindableChat.attachedPaths.isEmpty || bindableChat.selectedContextExcerpt != nil {
-                attachmentsStrip(palette: palette)
+            if hasAttachedContext {
+                ChatComposerAttachmentsStrip(appState: appState, palette: palette)
             }
 
             composerInputRow(projectName: projectName, palette: palette)
@@ -47,7 +51,14 @@ struct ChatComposerView: View {
         }
     }
 
-    // MARK: - Banners & Attachments
+    private var hasAttachedContext: Bool {
+        let chat = appState.chatViewModel
+        return !chat.contextChips.isEmpty
+            || !chat.attachedPaths.isEmpty
+            || chat.selectedContextExcerpt != nil
+    }
+
+    // MARK: - Banners & Structured Context Chips
 
     @ViewBuilder
     private func aiOffOfflineBanner(palette: RivetPalette) -> some View {
@@ -72,6 +83,24 @@ struct ChatComposerView: View {
     }
 
     @ViewBuilder
+    private func toolActivityStrip(_ note: String, palette: RivetPalette) -> some View {
+        HStack(spacing: 6) {
+            ProgressView()
+                .controlSize(.mini)
+            Text(note)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(palette.secondaryText)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background {
+            Capsule(style: .continuous)
+                .fill(palette.elevatedSurface)
+        }
+    }
+
+    @ViewBuilder
     private func dictationNoticeStrip(_ note: String, palette: RivetPalette) -> some View {
         HStack(spacing: 6) {
             Text(note)
@@ -88,64 +117,6 @@ struct ChatComposerView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss dictation notice")
         }
-    }
-
-    @ViewBuilder
-    private func attachmentsStrip(palette: RivetPalette) -> some View {
-        let chat = appState.chatViewModel
-
-        ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                if let excerpt = chat.selectedContextExcerpt, !excerpt.isEmpty {
-                    HStack(spacing: 5) {
-                        Image(systemName: "text.quote")
-                            .font(.caption2)
-                            .foregroundStyle(palette.secondaryText)
-                            .accessibilityHidden(true)
-                        Text(String(excerpt.prefix(36)))
-                            .font(.caption)
-                            .foregroundStyle(palette.primaryText)
-                            .lineLimit(1)
-                        Button {
-                            appState.chatViewModel.selectedContextExcerpt = nil
-                            appState.chatViewModel.persistSession()
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.caption2)
-                                .foregroundStyle(palette.tertiaryText)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Remove context excerpt")
-                    }
-                    .rivetQuietChip()
-                }
-
-                ForEach(chat.attachedPaths, id: \.self) { path in
-                    HStack(spacing: 5) {
-                        Image(systemName: "paperclip")
-                            .font(.caption2)
-                            .foregroundStyle(palette.secondaryText)
-                            .accessibilityHidden(true)
-                        Text(verbatim: (path as NSString).lastPathComponent)
-                            .font(.caption)
-                            .foregroundStyle(palette.primaryText)
-                            .rivetTechnicalLTR()
-                        Button {
-                            appState.chatViewModel.attachedPaths.removeAll { $0 == path }
-                            appState.chatViewModel.persistSession()
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.caption2)
-                                .foregroundStyle(palette.tertiaryText)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Remove attachment \((path as NSString).lastPathComponent)")
-                    }
-                    .rivetQuietChip()
-                }
-            }
-        }
-        .scrollIndicators(.hidden)
     }
 
     // MARK: - Input & Accessible Controls
@@ -194,11 +165,19 @@ struct ChatComposerView: View {
 
     @ViewBuilder
     private func leadingComposerControls(palette: RivetPalette) -> some View {
+        let isRecording = appState.chatViewModel.voiceDictation.isRecording
+
         Menu {
             Button {
                 isAttachFileSheetPresented = true
             } label: {
                 Label("Attach Project File…", systemImage: "doc.badge.plus")
+            }
+
+            Button {
+                attachActiveCoordinateChip()
+            } label: {
+                Label("Attach Active Coordinate", systemImage: "scope")
             }
 
             Button {
@@ -223,15 +202,24 @@ struct ChatComposerView: View {
                         .fill(palette.elevatedSurface)
                 }
         }
-        .accessibilityLabel("Attach project file or context")
+        .accessibilityLabel("Attach project file or coordinate context")
 
         Button {
-            appState.chatViewModel.isDictating.toggle()
+            Task {
+                if appState.chatViewModel.isDictating && isRecording {
+                    appState.chatViewModel.stopVoiceDictation()
+                } else {
+                    await appState.chatViewModel.startVoiceDictation(
+                        workspace: appState.workspaceStore,
+                        inspector: appState.inspectorViewModel
+                    )
+                }
+            }
         } label: {
-            Image(systemName: appState.chatViewModel.isDictating ? "mic.fill" : "mic")
+            Image(systemName: isRecording ? "waveform.circle.fill" : (appState.chatViewModel.isDictating ? "mic.fill" : "mic"))
                 .font(.callout.weight(.medium))
                 .foregroundStyle(
-                    appState.chatViewModel.isDictating ? palette.statusRunning : palette.primaryText
+                    (isRecording || appState.chatViewModel.isDictating) ? palette.statusRunning : palette.primaryText
                 )
                 .frame(minWidth: 32, minHeight: 32)
                 .background {
@@ -240,7 +228,7 @@ struct ChatComposerView: View {
                 }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(appState.chatViewModel.isDictating ? "Hide dictation draft" : "Voice dictation draft")
+        .accessibilityLabel(isRecording ? "Stop voice dictation" : "Start editable voice dictation")
     }
 
     @ViewBuilder
@@ -298,11 +286,63 @@ struct ChatComposerView: View {
 
     // MARK: - Attachment Actions
 
+    private func attachActiveCoordinateChip() {
+        let inspector = appState.inspectorViewModel
+        let store = appState.workspaceStore
+
+        if !inspector.hexRelativePath.isEmpty {
+            let fileLabel = (inspector.hexRelativePath as NSString).lastPathComponent
+            let offHex = "0x\(String(inspector.hexOffset, radix: 16))"
+            let vmPart = inspector.hexPage?.baseVMAddress.map { " · vm 0x\(String($0, radix: 16))" } ?? ""
+            let digest = store.activeProject?.activeCandidateDigest ?? store.originals.first?.digest ?? ""
+            let coord = EvidenceCoordinate(
+                artifactDigest: digest,
+                relativePath: inspector.hexRelativePath,
+                fileOffset: inspector.hexOffset,
+                virtualAddress: inspector.hexPage?.baseVMAddress,
+                certainty: RivetAnalysis.EvidenceCertainty.observed
+            )
+            appState.chatViewModel.addContextChip(
+                AttachedContextChip(
+                    title: fileLabel,
+                    subtitle: "\(offHex)\(vmPart)",
+                    systemImage: "number.square",
+                    coordinate: coord,
+                    promptBlock: "Hex/ARM64 coordinate `\(inspector.hexRelativePath)` at offset \(offHex)\(vmPart)."
+                )
+            )
+            return
+        }
+
+        if !inspector.editorRelativePath.isEmpty {
+            let fileLabel = (inspector.editorRelativePath as NSString).lastPathComponent
+            let diffSummary = inspector.editorDiff.map { "+\($0.addedLines)/-\($0.removedLines)" } ?? "source"
+            appState.chatViewModel.addContextChip(
+                AttachedContextChip(
+                    title: fileLabel,
+                    subtitle: diffSummary,
+                    systemImage: "chevron.left.forwardslash.chevron.right",
+                    promptBlock: "Active source file `\(inspector.editorRelativePath)` (\(diffSummary))."
+                )
+            )
+            return
+        }
+
+        attachBuildComparison()
+    }
+
     private func attachBuildComparison() {
         if let comparison = appState.workspaceStore.latestComparison {
             let summary = "\(comparison.baselineName) → \(comparison.candidateName): compressed delta \(comparison.sizeDelta.compressedDeltaBytes) B, expanded delta \(comparison.sizeDelta.expandedDeltaBytes) B, \(comparison.sectionDeltas.count) section delta(s)."
-            appState.chatViewModel.selectedContextExcerpt = summary
-            appState.chatViewModel.persistSession()
+            appState.chatViewModel.addContextChip(
+                AttachedContextChip(
+                    id: "cmp-\(comparison.candidateDigest.prefix(8))",
+                    title: "\(comparison.baselineName) → \(comparison.candidateName)",
+                    subtitle: "\(comparison.sectionDeltas.count) deltas",
+                    systemImage: "arrow.left.arrow.right",
+                    promptBlock: summary
+                )
+            )
         } else {
             appState.alertItem = AppAlertItem(
                 title: "No Build Comparison Yet",
@@ -320,10 +360,7 @@ struct ChatComposerView: View {
             }
             appState.chatViewModel.persistSession()
         } else if !inspector.hexRelativePath.isEmpty {
-            if !appState.chatViewModel.attachedPaths.contains(inspector.hexRelativePath) {
-                appState.chatViewModel.attachedPaths.append(inspector.hexRelativePath)
-            }
-            appState.chatViewModel.persistSession()
+            attachActiveCoordinateChip()
         } else {
             isAttachFileSheetPresented = true
         }

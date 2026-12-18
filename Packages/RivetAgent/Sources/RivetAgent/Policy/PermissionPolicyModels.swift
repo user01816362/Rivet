@@ -41,12 +41,28 @@ public enum AgentMode: String, CaseIterable, Codable, Hashable, Sendable {
 /// Risk and side-effect classification declared by every typed tool in `RivetAgent`.
 public enum ToolSideEffectClass: String, CaseIterable, Codable, Hashable, Sendable {
     case readOnly
+    case uiNavigation
     case workspaceMutation
     case environmentMutation
     case networkAccess
     case externalUpload
     case sensitiveData
     case irreversibleAction
+
+    /// Returns `true` strictly for read-only inspection tools (never `.uiNavigation` or mutations).
+    public var isReadOnly: Bool {
+        self == .readOnly
+    }
+
+    /// Returns `true` for high-impact side-effect classes that always pause for explicit user approval.
+    public var requiresApproval: Bool {
+        switch self {
+        case .externalUpload, .sensitiveData, .irreversibleAction:
+            return true
+        case .readOnly, .uiNavigation, .workspaceMutation, .environmentMutation, .networkAccess:
+            return false
+        }
+    }
 }
 
 /// Immutable host-owned task authorization scope approved once by the user.

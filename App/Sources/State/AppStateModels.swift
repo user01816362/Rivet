@@ -5,6 +5,35 @@ import RivetChat
 import RivetCore
 import RivetEnvironment
 
+/// Typealias preserving seam compatibility for `SmartDumpTreeExporter.export(...)` bundles.
+public typealias SmartDumpTreeBundle = SmartDumpTreeReceipt
+
+/// Structured coordinate or selection context chip attached in the chat composer.
+public struct AttachedContextChip: Identifiable, Codable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let subtitle: String
+    public let systemImage: String
+    public let coordinate: EvidenceCoordinate?
+    public let promptBlock: String
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        title: String,
+        subtitle: String,
+        systemImage: String = "scope",
+        coordinate: EvidenceCoordinate? = nil,
+        promptBlock: String
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.systemImage = systemImage
+        self.coordinate = coordinate
+        self.promptBlock = promptBlock
+    }
+}
+
 /// Top-level workspace navigation segments inside an open Rivet project.
 public enum WorkspaceSegment: String, CaseIterable, Identifiable, Hashable, Sendable {
     case chat
@@ -295,6 +324,12 @@ enum RivetStorageDirectories {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         return base.appendingPathComponent("Rivet", isDirectory: true)
+    }
+
+    static var unpackedBinariesRootURL: URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("RivetUnpacked", isDirectory: true)
     }
 
     static var sdksRootURL: URL {

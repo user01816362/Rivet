@@ -295,14 +295,20 @@ public struct ContextBudgetEngine: Sendable {
         var current = runProjection(selectedIndices: keptIndices, compacted: compactedUnits, substituteAllLogs: false)
         var wasCompacted = false
 
-        // Step 2–3: Compact oldest complete non-protected atomic units if over utilization target.
-        if let target = compactionTarget, current.breakdown.totalRequestTokens > target {
-            while current.breakdown.totalRequestTokens > target, keptIndices.count > 1 {
-                guard let dropPos = keptIndices.dropLast().firstIndex(where: { !atomicUnits[$0].isProtected }) else {
-                    break
-                }
-                let removedIdx = keptIndices.remove(at: dropPos)
-                compactedUnits.append(atomicUnits[removedIdx])
+        // Step 2–3: O(N) compaction — precompute per-unit token costs ONCE from the initial projection
+        // instead of re-redacting and re-estimating the entire remaining message list on every drop.
+        if let target = compactionTarget,
+           current.breakdown.totalRequestTokens > target,
+           atomicUnits.count > 1 {
+            let plan = ContextCompactionPipeline.selectCompactionPlan(
+                atomicUnits: atomicUnits,
+                projectedMessages: current.output.messages,
+                initialTotalTokens: current.breakdown.totalRequestTokens,
+                targetTokens: target
+            )
+            if plan.didCompact {
+                keptIndices = plan.keptIndices
+                compactedUnits = plan.compactedUnits
                 wasCompacted = true
                 current = runProjection(
                     selectedIndices: keptIndices,

@@ -2,7 +2,8 @@ import Foundation
 import RivetCore
 
 /// APFS-first checkpoint store providing deterministic tree hashing, atomic staging,
-/// retention pruning with protected-snapshot pinning, and byte-identical verified restore.
+/// lock-serialized index updates, retention pruning with protected-snapshot pinning,
+/// and byte-identical verified restore.
 public struct CheckpointStore: Sendable {
     public let checkpointsRootURL: URL
     public let maxCheckpointsPerProject: Int
@@ -21,15 +22,14 @@ public struct CheckpointStore: Sendable {
         label: String,
         protectedSnapshotName: String? = nil
     ) throws -> CheckpointRecord {
+        try rejectOverlappingStorePath(sourceDir)
         let projectDir = try ensureProjectDirectory(projectID: projectID)
         try verifyDirectoryExists(sourceDir)
 
         let sourceTreeSHA256 = try StreamingHasher.sha256Hex(ofDirectoryAt: sourceDir)
         let fileCount = CheckpointIndexHelper.countRegularFiles(at: sourceDir)
         let measurement = APFSStorageHelper.measureDirectory(at: sourceDir)
-
-        var existingRecords = CheckpointIndexHelper.loadIndex(in: projectDir)
-        let nextSequence = CheckpointIndexHelper.nextSequenceNumber(from: existingRecords)
+        let nextSequence = try CheckpointIndexHelper.reserveSequenceNumber(in: projectDir)
 
         let checkpointID = UUID().uuidString.lowercased()
         let createdAt = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
@@ -85,15 +85,18 @@ public struct CheckpointStore: Sendable {
             logicalBytes: measurement.logicalBytes
         )
 
-        existingRecords.append(record)
-        let pruned = CheckpointIndexHelper.pruneRecords(
-            existingRecords,
-            in: projectDir,
-            maxCount: maxCheckpointsPerProject,
-            newestSnapshotName: snapshotFolderName,
-            protectedSnapshotName: protectedSnapshotName
-        )
-        try CheckpointIndexHelper.saveIndex(pruned, in: projectDir)
+        try CheckpointIndexHelper.withProjectIndexLock(in: projectDir) {
+            var existingRecords = CheckpointIndexHelper.loadIndex(in: projectDir)
+            existingRecords.append(record)
+            let pruned = CheckpointIndexHelper.pruneRecords(
+                existingRecords,
+                in: projectDir,
+                maxCount: maxCheckpointsPerProject,
+                newestSnapshotName: snapshotFolderName,
+                protectedSnapshotName: protectedSnapshotName
+            )
+            try CheckpointIndexHelper.saveIndex(pruned, in: projectDir)
+        }
         return record
     }
 
@@ -103,7 +106,13 @@ public struct CheckpointStore: Sendable {
               let projectDir = try? SafePath.resolve(relativePath: projectID, inside: checkpointsRootURL) else {
             return []
         }
-        let records = CheckpointIndexHelper.loadIndex(in: projectDir).filter { record in
+        guard FileManager.default.fileExists(atPath: projectDir.path) else {
+            return []
+        }
+        let loaded = (try? CheckpointIndexHelper.withProjectIndexLock(in: projectDir) {
+            CheckpointIndexHelper.loadIndex(in: projectDir)
+        }) ?? []
+        let records = loaded.filter { record in
             guard SafePath.isSafeSingleComponent(record.snapshotFolderName),
                   let snapshotURL = try? SafePath.resolve(
                     relativePath: record.snapshotFolderName,
@@ -142,9 +151,9 @@ public struct CheckpointStore: Sendable {
             throw RivetWorkbenchError.checkpointNotFound(id: record.id)
         }
 
-        if (try? SafePath.validateInsideRoot(targetDir, root: checkpointsRootURL)) != nil {
-            throw RivetWorkbenchError.checkpointPathInvalid(path: targetDir.path)
-        }
+        // Reject BOTH targetDir inside checkpointsRootURL AND checkpointsRootURL inside targetDir
+        // so restoring can never destroy or overwrite the checkpoint store itself.
+        try rejectOverlappingStorePath(targetDir)
 
         let snapshotSHA256 = try StreamingHasher.sha256Hex(ofDirectoryAt: snapshotURL)
         guard snapshotSHA256 == record.treeSHA256 else {
@@ -220,6 +229,15 @@ public struct CheckpointStore: Sendable {
     }
 
     // MARK: - Private Helpers
+
+    private func rejectOverlappingStorePath(_ candidateDir: URL) throws {
+        if (try? SafePath.validateInsideRoot(candidateDir, root: checkpointsRootURL)) != nil {
+            throw RivetWorkbenchError.checkpointPathInvalid(path: candidateDir.path)
+        }
+        if (try? SafePath.validateInsideRoot(checkpointsRootURL, root: candidateDir)) != nil {
+            throw RivetWorkbenchError.checkpointPathInvalid(path: candidateDir.path)
+        }
+    }
 
     private func performAtomicSwapAndVerify(
         stagedRestoreURL: URL,

@@ -1,6 +1,26 @@
 import Foundation
 import RivetCore
 
+/// Structured permission errors thrown by workspace-scoped shell redirection guards.
+public enum WorkspaceRedirectionError: Error, LocalizedError, Equatable, Hashable, Sendable {
+    case immutableOriginalsForbidden(path: String)
+
+    public var structured: RivetStructuredError {
+        switch self {
+        case .immutableOriginalsForbidden(let path):
+            return RivetStructuredError(
+                code: "env.terminal.immutable-originals",
+                stage: "terminal-redirection",
+                message: "Cannot redirect output into immutable Originals/. Target '\(path)' is read-only.",
+                nextAction: "Redirect output into Source/, Reports/, or a scratch file instead."
+            )
+        }
+    }
+
+    public var errorDescription: String? { structured.message }
+    public var recoverySuggestion: String? { structured.nextAction }
+}
+
 /// Execution context for a single workspace-scoped command invocation.
 struct WorkspaceCommandContext: Sendable {
     let workspaceRoot: URL
@@ -320,6 +340,14 @@ enum WorkspaceCommandEngine {
         context: WorkspaceCommandContext
     ) throws {
         let resolved = try resolveWorkspacePath(redirection.targetPath, context: context)
+        if isInsideImmutableOriginals(
+            virtualPath: resolved.virtualPath,
+            hostURL: resolved.hostURL,
+            workspaceRoot: context.workspaceRoot
+        ) {
+            throw WorkspaceRedirectionError.immutableOriginalsForbidden(path: resolved.virtualPath)
+        }
+
         let capped = capUTF8(content, limitBytes: maxOutputBytes)
         let data = Data(capped.text.utf8)
         let fm = FileManager.default
@@ -340,6 +368,29 @@ enum WorkspaceCommandEngine {
                 try data.write(to: resolved.hostURL, options: .atomic)
             }
         }
+    }
+
+    private static func isInsideImmutableOriginals(
+        virtualPath: String,
+        hostURL: URL,
+        workspaceRoot: URL
+    ) -> Bool {
+        let virtualComponents = virtualPath.split(separator: "/", omittingEmptySubsequences: true)
+        if let first = virtualComponents.first, first.lowercased() == "originals" {
+            return true
+        }
+        if let canonicalRoot = try? SafePath.validateInsideRoot(workspaceRoot, root: workspaceRoot),
+           let canonicalTarget = try? SafePath.validateInsideRoot(hostURL, root: workspaceRoot) {
+            let rootPath = canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/"
+            if canonicalTarget.path.hasPrefix(rootPath) {
+                let rel = String(canonicalTarget.path.dropFirst(rootPath.count))
+                if let firstHost = rel.split(separator: "/", omittingEmptySubsequences: true).first,
+                   firstHost.lowercased() == "originals" {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private static let helpText = """

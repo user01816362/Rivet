@@ -1,4 +1,25 @@
 import Foundation
+import RivetCore
+
+/// Structured concurrency errors thrown by `TerminalSessionManager`.
+public enum TerminalExecutionError: Error, LocalizedError, Equatable, Hashable, Sendable {
+    case sessionBusy(sessionID: String)
+
+    public var structured: RivetStructuredError {
+        switch self {
+        case .sessionBusy(let sessionID):
+            return RivetStructuredError(
+                code: "env.terminal.session-busy",
+                stage: "terminal-execute",
+                message: "Terminal session '\(sessionID)' is already executing a command.",
+                nextAction: "Wait for the active command to finish or interrupt it before starting another."
+            )
+        }
+    }
+
+    public var errorDescription: String? { structured.message }
+    public var recoverySuggestion: String? { structured.nextAction }
+}
 
 /// Output stream classification for a single terminal scrollback entry.
 public enum TerminalLineStream: String, Codable, Hashable, Sendable {
@@ -79,6 +100,9 @@ public struct TerminalSession: Identifiable, Codable, Hashable, Sendable {
     /// Hard scrollback line cap per session to prevent unbounded memory growth.
     public static let maxScrollbackLines: Int = 2_000
 
+    /// Hard command history cap per session to prevent unbounded memory growth.
+    public static let maxCommandHistoryCount: Int = 500
+
     /// Hard single-command output cap (2 MiB) to protect against Jetsam OOM kills on iOS.
     public static let maxSingleCommandOutputBytes: Int = 2 * 1_048_576
 
@@ -113,7 +137,11 @@ public struct TerminalSession: Identifiable, Codable, Hashable, Sendable {
         } else {
             self.lines = lines
         }
-        self.commandHistory = commandHistory
+        if commandHistory.count > Self.maxCommandHistoryCount {
+            self.commandHistory = Array(commandHistory.suffix(Self.maxCommandHistoryCount))
+        } else {
+            self.commandHistory = commandHistory
+        }
         self.isRunningCommand = isRunningCommand
         self.isAgentSession = isAgentSession
     }

@@ -59,6 +59,54 @@ public enum ImageVerificationResult: Equatable, Hashable, Sendable {
     }
 }
 
+/// Curated, pinned Linux tooling recipe preset for portable ARM64 Linux analysis workflows.
+/// Explicitly scopes capabilities to portable Linux analysis and never claims native iOS Mach-O builds.
+public struct LinuxToolingRecipePreset: Identifiable, Codable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let summary: String
+    public let distributionID: String
+    public let pinnedPackages: [String: String]
+    public let scopeBoundaryNote: String
+    public let supportsNativeAppleBuilds: Bool
+
+    public init(
+        id: String,
+        title: String,
+        summary: String,
+        distributionID: String,
+        pinnedPackages: [String: String],
+        scopeBoundaryNote: String,
+        supportsNativeAppleBuilds: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.summary = summary
+        self.distributionID = distributionID
+        self.pinnedPackages = pinnedPackages
+        self.scopeBoundaryNote = scopeBoundaryNote
+        self.supportsNativeAppleBuilds = supportsNativeAppleBuilds
+    }
+
+    /// Materializes a reproducible `EnvironmentRecipe` referencing this preset's pinned image digest
+    /// and exact pinned package versions.
+    public func makeEnvironmentRecipe(
+        projectID: String,
+        catalog: LinuxImageCatalog = LinuxImageCatalog(),
+        networkHosts: [String] = []
+    ) -> EnvironmentRecipe {
+        let matchedImage = catalog.image(withID: distributionID)
+        return EnvironmentRecipe(
+            projectID: projectID,
+            backend: .disposableARM64Linux,
+            distributionID: distributionID,
+            imageDigest: matchedImage?.expectedSHA256,
+            pinnedPackages: pinnedPackages,
+            networkHosts: networkHosts
+        )
+    }
+}
+
 /// Curated catalog of pinned ARM64 Linux images and strict digest/package-pin verification helpers.
 /// Missing hashes or unavailable pinned packages are always recorded as blockers and are NEVER
 /// silently substituted with an unverified latest version.
@@ -107,6 +155,29 @@ public struct LinuxImageCatalog: Sendable {
             supportsNoJITPath: true,
             deviceVerificationStatus: defaultDeviceVerificationStatus
         )
+    ]
+
+    /// Curated portable Linux analysis recipe preset (`alpine-3.21-minimal-arm64` + pinned tooling).
+    /// Strictly scoped to portable Linux binary/script inspection; never substitutes for Apple Mach-O builds.
+    public static let portableBinaryAndScriptAnalysisPreset = LinuxToolingRecipePreset(
+        id: "portable-binary-script-analysis",
+        title: "Portable Binary & Script Analysis",
+        summary: "Pinned Alpine 3.21 ARM64 rootfs with Python 3, GNU binutils, LLVM objdump, file, and jq for portable Linux binary, archive, and script analysis.",
+        distributionID: "alpine-3.21-minimal-arm64",
+        pinnedPackages: [
+            "python3": "3.12.8-r0",
+            "binutils": "2.43.1-r1",
+            "llvm-objdump": "19.1.4-r0",
+            "file": "5.46-r0",
+            "jq": "1.7.1-r0"
+        ],
+        scopeBoundaryNote: "For portable Linux binary and script analysis only. Does not compile, link, or sign native iOS/iPadOS Mach-O binaries or Apple frameworks.",
+        supportsNativeAppleBuilds: false
+    )
+
+    /// Curated pinned tooling recipe presets available in Rivet's Linux environment catalog.
+    public static let curatedToolingPresets: [LinuxToolingRecipePreset] = [
+        portableBinaryAndScriptAnalysisPreset
     ]
 
     public let images: [VerifiedLinuxImage]

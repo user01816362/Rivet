@@ -4,9 +4,41 @@ import RivetCore
 import RivetDesignSystem
 import SwiftUI
 
-/// Full smart-dump inspector for `workspaceStore.inventories[artifactDigest]` featuring
-/// bundle hierarchy, separate `PlugIns/*.appex` extensions, live FTS5 / JSONL search,
-/// privacy manifests, and expandable Mach-O slice inspection.
+/// Horizontal workbench tabs for deep Mach-O static reverse-engineering.
+enum MachOInspectorTab: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case overview
+    case objc
+    case swift
+    case symbols
+    case strings
+    case deps
+    case security
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .overview: return "Overview"
+        case .objc: return "ObjC"
+        case .swift: return "Swift"
+        case .symbols: return "Symbols"
+        case .strings: return "Strings"
+        case .deps: return "Deps"
+        case .security: return "Security"
+        }
+    }
+}
+
+/// Summary banner payload shown after exporting a Smart Dump tree.
+private struct SmartDumpExportNotice: Equatable, Sendable {
+    let profileTitle: String
+    let skillPath: String
+    let manifestPath: String
+}
+
+/// Tabbed Pocket-RE Mach-O Workbench for `workspaceStore.inventories[artifactDigest]` featuring
+/// Overview, ObjC, Swift, Symbols, Strings, Deps, and Security tabs, true FTS5 pagination,
+/// 1-tap Smart Dump export (`SKILL.md` + `manifest.json`), and unpacked IPA binary hex jumps.
 struct MachOInspectorView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -14,7 +46,14 @@ struct MachOInspectorView: View {
     let appState: RivetAppState
     let artifactDigest: String
 
+    @State private var selectedTab: MachOInspectorTab = .overview
+    @State private var selectedBinaryPath: String = ""
+    @State private var selectedSliceIndex: Int = 0
     @State private var inspectedCoordinate: InspectedCoordinateItem? = nil
+    @State private var renderedHeaderSheet: RenderedHeaderSheetItem? = nil
+    @State private var exportNotice: SmartDumpExportNotice? = nil
+    @State private var isExportingSmartDump = false
+    @State private var isResolvingHex = false
 
     init(appState: RivetAppState, artifactDigest: String) {
         self.appState = appState
@@ -24,44 +63,69 @@ struct MachOInspectorView: View {
     private var store: WorkspaceStore { appState.workspaceStore }
     private var inspector: InspectorViewModel { appState.inspectorViewModel }
     private var inventory: ArtifactInventory? { store.inventories[artifactDigest] }
-    private var originalRecord: OriginalArtifactRecord? {
-        store.originals.first { $0.digest == artifactDigest }
+
+    private var activeBinary: MachOBinaryReport? {
+        guard let binaries = inventory?.binaries, !binaries.isEmpty else { return nil }
+        if !selectedBinaryPath.isEmpty,
+           let matched = binaries.first(where: { $0.relativePath == selectedBinaryPath }) {
+            return matched
+        }
+        return binaries.first
+    }
+
+    private var activeSlice: MachOSliceReport? {
+        guard let slices = activeBinary?.slices, !slices.isEmpty else { return nil }
+        let clamped = min(max(0, selectedSliceIndex), slices.count - 1)
+        return slices[clamped]
     }
 
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if let inventory {
-                    MachOBundleMetadataHeader(inventory: inventory)
-                    evidenceSearchSection(palette: palette)
-                    machOBinariesSection(inventory: inventory, palette: palette)
-                    MachOBundleCompanionSections(inventory: inventory)
-                } else {
-                    InspectorSectionCard(
-                        title: "Inventory Not Loaded",
-                        subtitle: "Digest \(InspectorFormatting.shortDigest(artifactDigest))"
-                    ) {
-                        Text("This artifact does not have a cached inventory in the active project yet.")
-                            .font(.footnote)
-                            .foregroundStyle(palette.secondaryText)
+        VStack(spacing: 0) {
+            tabPillStrip(palette: palette)
+            Divider().overlay { palette.hairline }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let exportNotice {
+                        smartDumpNoticeCard(exportNotice, palette: palette)
+                    }
+
+                    if let inventory {
+                        if selectedTab == .overview {
+                            overviewTabContent(inventory: inventory, palette: palette)
+                        } else {
+                            deepTabContent(inventory: inventory, palette: palette)
+                        }
+                    } else {
+                        InspectorSectionCard(
+                            title: "Inventory Not Loaded",
+                            subtitle: "Digest \(InspectorFormatting.shortDigest(artifactDigest))"
+                        ) {
+                            Text("This artifact does not have a cached inventory in the active project yet.")
+                                .font(.footnote)
+                                .foregroundStyle(palette.secondaryText)
+                        }
                     }
                 }
+                .padding()
             }
-            .padding()
         }
         .background { palette.canvas.ignoresSafeArea() }
         .navigationTitle(inventory?.artifactName ?? "Mach-O Inspector")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                smartDumpMenu
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    openHexViewer(preferredBinaryPath: nil)
+                    Task { await openUnpackedHex(binaryPath: activeBinary?.relativePath) }
                 } label: {
                     Label("Hex", systemImage: "number.square")
                 }
-                .disabled(originalRecord == nil)
+                .disabled(isResolvingHex || activeBinary == nil)
             }
             ToolbarOverflowMenu {
                 Button {
@@ -77,149 +141,119 @@ struct MachOInspectorView: View {
             }
         }
         .task(id: artifactDigest) {
+            selectedBinaryPath = inventory?.binaries.first?.relativePath ?? ""
+            selectedSliceIndex = 0
             await inspector.searchEvidence(artifactDigest: artifactDigest)
         }
         .sheet(item: $inspectedCoordinate) { item in
-            EvidenceCoordinateDetailSheet(item: item) {
+            EvidenceCoordinateDetailSheet(item: item, appState: appState) {
                 store.pinFinding(title: item.title, summary: item.detail, coordinate: item.coordinate)
             }
         }
+        .sheet(item: $renderedHeaderSheet) { sheetItem in
+            RenderedSourceHeaderSheet(item: sheetItem)
+        }
     }
 
+    // MARK: - Tab Bar & Smart Dump Menu
+
     @ViewBuilder
-    private func evidenceSearchSection(palette: RivetPalette) -> some View {
-        @Bindable var vm = inspector
-
-        InspectorSectionCard(
-            title: "Evidence Search",
-            subtitle: "\(vm.evidenceTotalMatches) match(es)"
-        ) {
-            InspectorBadgePill(
-                text: vm.evidenceUsedFallback ? "JSONL Streaming Fallback" : "SQLite FTS5",
-                tint: vm.evidenceUsedFallback ? palette.statusWarning : palette.statusVerified,
-                systemImage: vm.evidenceUsedFallback ? "doc.plaintext" : "cylinder.split.1x2"
-            )
-        } content: {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryText)
-                    .accessibilityHidden(true)
-                TextField("Search symbols, strings, sections, plists…", text: $vm.evidenceSearchQuery)
-                    .font(.footnote)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled(true)
-                    .submitLabel(.search)
-                    .onSubmit {
-                        Task { await inspector.searchEvidence(artifactDigest: artifactDigest) }
-                    }
-                if !vm.evidenceSearchQuery.isEmpty {
+    private func tabPillStrip(palette: RivetPalette) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(MachOInspectorTab.allCases) { tab in
+                    let isSelected = selectedTab == tab
                     Button {
-                        vm.evidenceSearchQuery = ""
-                        Task { await inspector.searchEvidence(artifactDigest: artifactDigest) }
+                        selectedTab = tab
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(palette.tertiaryText)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear search")
-                }
-                Button("Search") {
-                    Task { await inspector.searchEvidence(artifactDigest: artifactDigest) }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background {
-                RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                    .fill(palette.elevatedSurface)
-            }
-
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    scopeChip(title: "All", isSelected: !vm.evidenceSearchFilterByScope, palette: palette) {
-                        vm.evidenceSearchFilterByScope = false
-                        Task { await inspector.searchEvidence(artifactDigest: artifactDigest, useScopeFilter: false) }
-                    }
-                    ForEach(EvidenceScope.allCases, id: \.self) { scope in
-                        let selected = vm.evidenceSearchFilterByScope && vm.evidenceSearchScope == scope
-                        scopeChip(title: scopeLabel(scope), isSelected: selected, palette: palette) {
-                            vm.evidenceSearchScope = scope
-                            vm.evidenceSearchFilterByScope = true
-                            Task { await inspector.searchEvidence(artifactDigest: artifactDigest, useScopeFilter: true) }
-                        }
-                    }
-                }
-            }
-            .scrollIndicators(.hidden)
-
-            if vm.evidenceSearchResults.isEmpty {
-                Text("No indexed evidence records match the current filter.")
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryText)
-            } else {
-                ForEach(vm.evidenceSearchResults.prefix(30)) { record in
-                    Button {
-                        inspectedCoordinate = InspectedCoordinateItem(
-                            id: record.id,
-                            title: record.title,
-                            detail: "[\(record.scope.rawValue)] \(record.body)",
-                            coordinate: record.coordinate
-                        )
-                    } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                InspectorBadgePill(text: record.scope.rawValue.capitalized, tint: palette.graphiteAccent)
-                                Text(verbatim: record.title)
-                                    .font(.caption.monospaced().weight(.medium))
-                                    .foregroundStyle(palette.primaryText)
-                                    .lineLimit(1)
-                                    .rivetTechnicalLTR()
-                                Spacer(minLength: 4)
-                                Image(systemName: "chevron.forward")
-                                    .font(.caption2)
-                                    .foregroundStyle(palette.tertiaryText)
-                                    .accessibilityHidden(true)
+                        Text(tab.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isSelected ? palette.canvas : palette.primaryText)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background {
+                                Capsule(style: .continuous)
+                                    .fill(isSelected ? palette.graphiteAccent : palette.elevatedSurface)
                             }
-                            Text(verbatim: InspectorFormatting.coordinateSummary(record.coordinate))
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(palette.secondaryText)
-                                .lineLimit(1)
-                                .rivetTechnicalLTR()
-                        }
-                        .padding(.vertical, 3)
-                        .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-
-                    if record.id != vm.evidenceSearchResults.prefix(30).last?.id {
-                        Divider().overlay { palette.hairline }
-                    }
                 }
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
+        .scrollIndicators(.hidden)
+        .background { palette.surface }
     }
 
     @ViewBuilder
-    private func scopeChip(title: String, isSelected: Bool, palette: RivetPalette, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(isSelected ? palette.canvas : palette.primaryText)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background {
-                    Capsule(style: .continuous)
-                        .fill(isSelected ? palette.graphiteAccent : palette.elevatedSurface)
-                }
+    private var smartDumpMenu: some View {
+        Menu {
+            Button {
+                Task { await runSmartDump(profile: .quickTriage, label: "Quick Triage") }
+            } label: {
+                Label("Quick Triage", systemImage: "hare")
+            }
+            Button {
+                Task { await runSmartDump(profile: .standard, label: "Standard") }
+            } label: {
+                Label("Standard", systemImage: "doc.text.magnifyingglass")
+            }
+            Button {
+                Task { await runSmartDump(profile: .fullBundle, label: "Full Bundle") }
+            } label: {
+                Label("Full Bundle", systemImage: "archivebox")
+            }
+        } label: {
+            if isExportingSmartDump {
+                ProgressView().controlSize(.small)
+            } else {
+                Label("Smart Dump", systemImage: "square.stack.3d.down.right")
+            }
         }
-        .buttonStyle(.plain)
+        .disabled(isExportingSmartDump || inventory == nil)
     }
 
     @ViewBuilder
-    private func machOBinariesSection(inventory: ArtifactInventory, palette: RivetPalette) -> some View {
+    private func smartDumpNoticeCard(_ notice: SmartDumpExportNotice, palette: RivetPalette) -> some View {
+        InspectorSectionCard(
+            title: "Smart Dump Exported",
+            subtitle: "Profile: \(notice.profileTitle)"
+        ) {
+            Button {
+                exportNotice = nil
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(palette.tertiaryText)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss export notice")
+        } content: {
+            InspectorKeyValueRow(label: "SKILL.md", value: notice.skillPath, isTechnicalLTR: true)
+            InspectorKeyValueRow(label: "manifest.json", value: notice.manifestPath, isTechnicalLTR: true)
+            Button {
+                InspectorFormatting.copyToPasteboard("\(notice.skillPath)\n\(notice.manifestPath)")
+            } label: {
+                Label("Copy Paths", systemImage: "doc.on.doc")
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+    }
+
+    // MARK: - Overview & Deep Tab Content
+
+    @ViewBuilder
+    private func overviewTabContent(inventory: ArtifactInventory, palette: RivetPalette) -> some View {
+        MachOBundleMetadataHeader(inventory: inventory)
+        MachOEvidenceSearchCard(
+            inspector: inspector,
+            artifactDigest: artifactDigest
+        ) { item in
+            inspectedCoordinate = item
+        }
+
         VStack(alignment: .leading, spacing: 10) {
             Text("Mach-O Binaries (\(inventory.binaries.count))")
                 .font(.subheadline.weight(.semibold))
@@ -237,7 +271,7 @@ struct MachOInspectorView: View {
                     MachOBinaryDisclosureCard(
                         binary: binary,
                         onOpenHexViewer: {
-                            openHexViewer(preferredBinaryPath: binary.relativePath)
+                            Task { await openUnpackedHex(binaryPath: binary.relativePath) }
                         },
                         onInspectCoordinate: { item in
                             inspectedCoordinate = item
@@ -246,31 +280,129 @@ struct MachOInspectorView: View {
                 }
             }
         }
+
+        MachOBundleCompanionSections(inventory: inventory)
     }
 
-    private func openHexViewer(preferredBinaryPath: String?) {
-        if let preferred = preferredBinaryPath,
-           let layout = store.activeLayout(),
-           let candidateURL = try? SafePath.resolve(relativePath: preferred, inside: layout.rootURL),
-           FileManager.default.fileExists(atPath: candidateURL.path) {
-            appState.openInspector(.hexPatch(relativePath: preferred))
+    @ViewBuilder
+    private func deepTabContent(inventory: ArtifactInventory, palette: RivetPalette) -> some View {
+        if let binary = activeBinary, let slice = activeSlice {
+            if inventory.binaries.count > 1 || binary.slices.count > 1 {
+                targetSliceSelectorCard(inventory: inventory, binary: binary, palette: palette)
+            }
+            MachODeepTabsView(
+                tab: selectedTab,
+                inventory: inventory,
+                binary: binary,
+                slice: slice,
+                onInspectCoordinate: { item in inspectedCoordinate = item },
+                onViewRenderedSource: { sheet in renderedHeaderSheet = sheet }
+            )
+        } else {
+            InspectorSectionCard(title: "No Mach-O Slice Available") {
+                Text("This artifact contains no readable Mach-O slices to inspect in the \(selectedTab.title) tab.")
+                    .font(.caption)
+                    .foregroundStyle(palette.secondaryText)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func targetSliceSelectorCard(
+        inventory: ArtifactInventory,
+        binary: MachOBinaryReport,
+        palette: RivetPalette
+    ) -> some View {
+        InspectorSectionCard(
+            title: "Active Target Slice",
+            subtitle: binary.relativePath
+        ) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    binaryAndSlicePickers(inventory: inventory, binary: binary)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    binaryAndSlicePickers(inventory: inventory, binary: binary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func binaryAndSlicePickers(inventory: ArtifactInventory, binary: MachOBinaryReport) -> some View {
+        if inventory.binaries.count > 1 {
+            Menu {
+                ForEach(inventory.binaries, id: \.relativePath) { item in
+                    Button(item.relativePath) {
+                        selectedBinaryPath = item.relativePath
+                        selectedSliceIndex = 0
+                    }
+                }
+            } label: {
+                Label((binary.relativePath as NSString).lastPathComponent, systemImage: "cpu")
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+
+        if binary.slices.count > 1 {
+            Picker("Slice", selection: $selectedSliceIndex) {
+                ForEach(Array(binary.slices.enumerated()), id: \.offset) { idx, sl in
+                    Text(sl.architecture).tag(idx)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+    }
+
+    // MARK: - Actions
+
+    private func openUnpackedHex(binaryPath: String?) async {
+        guard let targetBinary = binaryPath ?? inventory?.binaries.first?.relativePath else {
+            appState.alertItem = AppAlertItem(
+                title: "No Unpacked Binary Available",
+                message: "This artifact has no parsed Mach-O binary available for hex inspection.",
+                nextAction: "Inspect a Mach-O slice or .ipa containing an app executable."
+            )
             return
         }
-        if let origPath = originalRecord?.relativePath {
-            appState.openInspector(.hexPatch(relativePath: origPath))
+        isResolvingHex = true
+        defer { isResolvingHex = false }
+
+        let opened = await InspectorFormatting.resolveAndOpenHex(
+            appState: appState,
+            artifactDigest: artifactDigest,
+            binaryRelativePath: targetBinary,
+            fileOffset: nil,
+            vmAddress: nil,
+            includeARM64: true
+        )
+        if !opened {
+            appState.alertItem = AppAlertItem(
+                title: "Unable to Unpack Binary",
+                message: "Could not unpack '\(targetBinary)' for direct hex inspection. Raw compressed .ipa archives are never silently opened as Mach-O bytes.",
+                nextAction: "Verify the archive contains an unencrypted Mach-O executable and try again."
+            )
         }
     }
 
-    private func scopeLabel(_ scope: EvidenceScope) -> String {
-        switch scope {
-        case .symbol: return "Symbols"
-        case .string: return "Strings"
-        case .section: return "Sections"
-        case .dependency: return "Dependencies"
-        case .entitlement: return "Entitlements"
-        case .resource: return "Resources"
-        case .plist: return "Plist"
-        case .localization: return "Localizations"
+    private func runSmartDump(profile: DumpProfile, label: String) async {
+        isExportingSmartDump = true
+        defer { isExportingSmartDump = false }
+        do {
+            let receipt = try await store.exportSmartDumpTree(for: artifactDigest, profile: profile)
+            exportNotice = SmartDumpExportNotice(
+                profileTitle: label,
+                skillPath: receipt.skillMarkdownURL.path,
+                manifestPath: receipt.manifestURL.path
+            )
+        } catch {
+            appState.alertItem = AppAlertItem(
+                title: "Smart Dump Failed",
+                message: error.localizedDescription,
+                nextAction: "Ensure this artifact is indexed in the active project and try again."
+            )
         }
     }
 }

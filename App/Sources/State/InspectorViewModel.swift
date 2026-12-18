@@ -6,27 +6,52 @@ import RivetCore
 import RivetEnvironment
 import RivetWorkbench
 
-/// Drives all 7 live inspector domains: Evidence Search, Hex & Binary Patch, Source Editor / Diff /
-/// Checkpoints / Local Git, Build Preflight & SDKs, Environment Planner & Leases, Multi-Session
-/// User Terminal, and dSYM/IPS + Firmware Manifest Comparison.
+/// Navigation entry recorded in `InspectorViewModel`'s Back/Forward hex & disassembly history stack.
+struct HexNavigationEntry: Equatable, Hashable, Sendable {
+    let relativePath: String
+    let offset: UInt64
+    let vmAddress: UInt64?
+    let includeARM64: Bool
+}
+
+/// Cached Mach-O symbol & string lookup tables keyed by binary path for fast ARM64 annotation.
+struct CachedMachOAnnotationTables: Sendable {
+    let filePath: String
+    let fileSize: UInt64
+    let report: MachOBinaryReport
+    let symbols: [UInt64: String]
+    let strings: [UInt64: String]
+}
+
+/// Drives all 7 live inspector domains: Evidence Search, Hex & Binary Patch + ARM64 XRefs/Patterns,
+/// Source Editor / Diff / Checkpoints / Local Git, Build Preflight & SDKs, Environment Planner
+/// & Leases, Multi-Session User Terminal, and dSYM/IPS + Firmware Manifest Comparison.
 @MainActor
 @Observable
 final class InspectorViewModel {
+    static let evidencePageSize: Int = 40
+
     var selection: InspectorSelection?
 
-    // Evidence Search (SQLite FTS5 + streaming JSONL fallback)
+    // Evidence Search (SQLite FTS5 + streaming JSONL fallback, paginated)
     var evidenceSearchQuery: String = ""
     var evidenceSearchScope: EvidenceScope = .symbol
     var evidenceSearchFilterByScope: Bool = false
     var evidenceSearchResults: [EvidenceRecord] = []
     var evidenceUsedFallback: Bool = false
     var evidenceTotalMatches: Int = 0
+    var evidencePageOffset: Int = 0
 
-    // Hex Viewer & Reversible Scratch Binary Patching
+    // Hex Viewer, Back/Forward Navigation, Pattern/XRef Scans & Reversible Scratch Binary Patching
     var hexRelativePath: String = ""
     var hexOffset: UInt64 = 0
     var hexIncludeARM64: Bool = true
     var hexPage: HexPage?
+    var canNavigateHexBack: Bool = false
+    var canNavigateHexForward: Bool = false
+    var hexPatternMatches: [BinaryPatternMatch] = []
+    var arm64XRefMatches: [ARM64XRefMatch] = []
+    var isSearchingPattern: Bool = false
     var patchVersionLabel: String = MathLibraryProofFixture.samplePatchedVersionLabel
     var patchPreview: BinaryPatchPreview?
     var lastPatchReceipt: BinaryPatchReceipt?
@@ -91,6 +116,19 @@ final class InspectorViewModel {
     @ObservationIgnored var cleanupCoordinator: CleanupTransactionCoordinator?
     @ObservationIgnored let sdkManager: SDKManager
 
+    // Monotonic cancellation tokens & history stacks
+    @ObservationIgnored var evidenceSearchGeneration: UInt64 = 0
+    @ObservationIgnored var activeEvidenceSearchTask: Task<EvidenceSearchPage, Error>?
+    @ObservationIgnored var hexLoadGeneration: UInt64 = 0
+    @ObservationIgnored var activeHexLoadTask: Task<(HexPage, UInt64, CachedMachOAnnotationTables?), Error>?
+    @ObservationIgnored var patternSearchGeneration: UInt64 = 0
+    @ObservationIgnored var activePatternSearchTask: Task<Void, Never>?
+    @ObservationIgnored var editorDiffGeneration: UInt64 = 0
+    @ObservationIgnored var activeEditorDiffTask: Task<Void, Never>?
+    @ObservationIgnored var hexBackStack: [HexNavigationEntry] = []
+    @ObservationIgnored var hexForwardStack: [HexNavigationEntry] = []
+    @ObservationIgnored var cachedAnnotationTables: CachedMachOAnnotationTables?
+
     init(
         sdksRootURL: URL = RivetStorageDirectories.sdksRootURL,
         environmentLayout: EnvironmentStorageLayout = RivetStorageDirectories.environmentLayout
@@ -104,13 +142,20 @@ final class InspectorViewModel {
     /// Binds all inspector panels to `layout` and loads real checkpoints, Git status, SDKs,
     /// storage measurements, and environment leases.
     func bind(to layout: ProjectWorkspaceLayout, networkOptOut: Bool) async {
+        cancelInFlightInspectorTasks()
         boundLayout = layout
         boundProjectNetworkOptOut = networkOptOut
         lastError = nil
         lastStatusMessage = nil
         evidenceSearchResults = []
         evidenceTotalMatches = 0
+        evidencePageOffset = 0
         evidenceUsedFallback = false
+        hexPatternMatches = []
+        arm64XRefMatches = []
+        isSearchingPattern = false
+        clearHexNavigationHistory()
+        cachedAnnotationTables = nil
         patchPreview = nil
         lastPatchReceipt = nil
         lastPatchRestoreMessage = nil
@@ -166,9 +211,10 @@ final class InspectorViewModel {
         }
     }
 
-    // MARK: - Evidence Search (FTS5 + Streaming JSONL Fallback)
+    // MARK: - Paginated Evidence Search (FTS5 + Streaming JSONL Fallback)
 
-    /// Queries the workspace's indexed `Evidence/<digest>/<parserVersion>/` store.
+    /// Queries the first page (`limit: 40, offset: 0`) of `Evidence/<digest>/<parserSlug>/`
+    /// with a monotonic cancellation token so stale queries never overwrite newer results.
     func searchEvidence(artifactDigest: String, useScopeFilter: Bool? = nil) async {
         guard let layout = boundLayout else { return }
         guard SafePath.isSafeSingleComponent(artifactDigest) else {
@@ -176,29 +222,86 @@ final class InspectorViewModel {
             return
         }
 
+        activeEvidenceSearchTask?.cancel()
+        evidenceSearchGeneration &+= 1
+        let generation = evidenceSearchGeneration
+
         let queryText = evidenceSearchQuery
         let applyScope = useScopeFilter ?? evidenceSearchFilterByScope
         let scope: EvidenceScope? = applyScope ? evidenceSearchScope : nil
         let parserSlug = SafePath.sanitizedSlug(RivetAnalysisConstants.parserVersion, fallback: "v1")
+        let pageSize = Self.evidencePageSize
+
+        let searchTask = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let indexDir = try SafePath.resolve(
+                relativePath: "\(WorkspaceFolder.evidence.rawValue)/\(artifactDigest)/\(parserSlug)",
+                inside: layout.rootURL
+            )
+            let index = EvidenceSearchIndex(directoryURL: indexDir)
+            let query = EvidenceSearchQuery(text: queryText, scope: scope, limit: pageSize, offset: 0)
+            return try index.search(query)
+        }
+        activeEvidenceSearchTask = searchTask
+
+        do {
+            let page = try await searchTask.value
+            guard generation == evidenceSearchGeneration, !Task.isCancelled else { return }
+            evidenceSearchResults = page.records
+            evidencePageOffset = page.records.count
+            evidenceTotalMatches = page.totalMatches
+            evidenceUsedFallback = page.usedJSONLFallback
+            lastError = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            guard generation == evidenceSearchGeneration else { return }
+            evidenceSearchResults = []
+            evidencePageOffset = 0
+            evidenceTotalMatches = 0
+            lastError = error.localizedDescription
+        }
+    }
+
+    /// Appends the next page (`offset: evidencePageOffset, limit: 40`) of evidence search hits.
+    func loadMoreEvidence(artifactDigest: String) async {
+        guard let layout = boundLayout,
+              SafePath.isSafeSingleComponent(artifactDigest),
+              evidencePageOffset < evidenceTotalMatches else {
+            return
+        }
+
+        let generation = evidenceSearchGeneration
+        let queryText = evidenceSearchQuery
+        let scope: EvidenceScope? = evidenceSearchFilterByScope ? evidenceSearchScope : nil
+        let offset = evidencePageOffset
+        let parserSlug = SafePath.sanitizedSlug(RivetAnalysisConstants.parserVersion, fallback: "v1")
+        let pageSize = Self.evidencePageSize
 
         do {
             let page = try await Task.detached(priority: .userInitiated) {
+                try Task.checkCancellation()
                 let indexDir = try SafePath.resolve(
                     relativePath: "\(WorkspaceFolder.evidence.rawValue)/\(artifactDigest)/\(parserSlug)",
                     inside: layout.rootURL
                 )
                 let index = EvidenceSearchIndex(directoryURL: indexDir)
-                let query = EvidenceSearchQuery(text: queryText, scope: scope, limit: 100, offset: 0)
+                let query = EvidenceSearchQuery(text: queryText, scope: scope, limit: pageSize, offset: offset)
                 return try index.search(query)
             }.value
 
-            evidenceSearchResults = page.records
+            guard generation == evidenceSearchGeneration, !Task.isCancelled else { return }
+            let existingIDs = Set(evidenceSearchResults.map(\.id))
+            let fresh = page.records.filter { !existingIDs.contains($0.id) }
+            evidenceSearchResults.append(contentsOf: fresh)
+            evidencePageOffset = max(offset + page.records.count, evidenceSearchResults.count)
             evidenceTotalMatches = page.totalMatches
             evidenceUsedFallback = page.usedJSONLFallback
             lastError = nil
+        } catch is CancellationError {
+            return
         } catch {
-            evidenceSearchResults = []
-            evidenceTotalMatches = 0
+            guard generation == evidenceSearchGeneration else { return }
             lastError = error.localizedDescription
         }
     }
@@ -230,9 +333,7 @@ final class InspectorViewModel {
     func correlateCrashReport(ipsURL: URL, machOReports: [MachOBinaryReport]) async {
         let didStartScope = ipsURL.startAccessingSecurityScopedResource()
         defer {
-            if didStartScope {
-                ipsURL.stopAccessingSecurityScopedResource()
-            }
+            if didStartScope { ipsURL.stopAccessingSecurityScopedResource() }
         }
         do {
             let report = try await Task.detached(priority: .userInitiated) {
@@ -268,5 +369,16 @@ final class InspectorViewModel {
         } catch {
             lastError = error.localizedDescription
         }
+    }
+
+    private func cancelInFlightInspectorTasks() {
+        activeEvidenceSearchTask?.cancel()
+        activeEvidenceSearchTask = nil
+        activeHexLoadTask?.cancel()
+        activeHexLoadTask = nil
+        activePatternSearchTask?.cancel()
+        activePatternSearchTask = nil
+        activeEditorDiffTask?.cancel()
+        activeEditorDiffTask = nil
     }
 }

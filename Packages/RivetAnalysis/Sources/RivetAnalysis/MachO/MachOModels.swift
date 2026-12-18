@@ -155,6 +155,7 @@ public struct MachOSymbolRecord: Codable, Hashable, Sendable {
     public let isDefined: Bool
     public let isExternal: Bool
     public let isDebugStab: Bool
+    public let demangledName: String?
 
     public init(
         rawName: String,
@@ -164,7 +165,8 @@ public struct MachOSymbolRecord: Codable, Hashable, Sendable {
         address: UInt64,
         isDefined: Bool,
         isExternal: Bool,
-        isDebugStab: Bool = false
+        isDebugStab: Bool = false,
+        demangledName: String? = nil
     ) {
         self.rawName = rawName
         self.readableName = readableName
@@ -174,6 +176,25 @@ public struct MachOSymbolRecord: Codable, Hashable, Sendable {
         self.isDefined = isDefined
         self.isExternal = isExternal
         self.isDebugStab = isDebugStab
+        self.demangledName = demangledName
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case rawName, readableName, sectionIndex, sectionName, address
+        case isDefined, isExternal, isDebugStab, demangledName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.rawName = try c.decode(String.self, forKey: .rawName)
+        self.readableName = try c.decode(String.self, forKey: .readableName)
+        self.sectionIndex = try c.decode(UInt8.self, forKey: .sectionIndex)
+        self.sectionName = try c.decodeIfPresent(String.self, forKey: .sectionName)
+        self.address = try c.decode(UInt64.self, forKey: .address)
+        self.isDefined = try c.decode(Bool.self, forKey: .isDefined)
+        self.isExternal = try c.decode(Bool.self, forKey: .isExternal)
+        self.isDebugStab = try c.decodeIfPresent(Bool.self, forKey: .isDebugStab) ?? false
+        self.demangledName = try c.decodeIfPresent(String.self, forKey: .demangledName)
     }
 }
 
@@ -226,6 +247,9 @@ public struct MachOCodeSignatureInfo: Codable, Hashable, Sendable {
     public let hasEntitlementsDER: Bool
     public let entitlements: [String: String]
     public let codeDirectoryIdentifier: String?
+    public let derEntitlements: [String: String]
+    public let codeDirectoryHashHex: String?
+    public let teamIdentifier: String?
 
     public init(
         dataOffset: UInt64,
@@ -235,7 +259,10 @@ public struct MachOCodeSignatureInfo: Codable, Hashable, Sendable {
         hasEntitlementsXML: Bool,
         hasEntitlementsDER: Bool,
         entitlements: [String: String],
-        codeDirectoryIdentifier: String?
+        codeDirectoryIdentifier: String?,
+        derEntitlements: [String: String] = [:],
+        codeDirectoryHashHex: String? = nil,
+        teamIdentifier: String? = nil
     ) {
         self.dataOffset = dataOffset
         self.dataSize = dataSize
@@ -245,130 +272,28 @@ public struct MachOCodeSignatureInfo: Codable, Hashable, Sendable {
         self.hasEntitlementsDER = hasEntitlementsDER
         self.entitlements = entitlements
         self.codeDirectoryIdentifier = codeDirectoryIdentifier
-    }
-}
-
-/// Parsed single-architecture Mach-O slice with `vmaddr <-> fileOffset` translation helpers.
-public struct MachOSliceReport: Codable, Hashable, Sendable {
-    public let architecture: String
-    public let cpuType: UInt32
-    public let cpuSubtype: UInt32
-    public let fileType: String
-    public let fileTypeCode: UInt32
-    public let sliceOffset: UInt64
-    public let sliceSize: UInt64
-    public let uuid: String?
-    public let buildVersion: MachOBuildVersionInfo?
-    public let encryptionInfo: MachOEncryptionInfo?
-    public let segments: [MachOSegmentInfo]
-    public let linkedLibraries: [MachODylibDependency]
-    public let rpaths: [String]
-    public let symbols: [MachOSymbolRecord]
-    public let hasSymtab: Bool
-    public let declaredSymbolCount: Int
-    public let metadataSummary: MachOMetadataSummary
-    public let codeSignature: MachOCodeSignatureInfo?
-    public let warnings: [AnalysisWarning]
-
-    public init(
-        architecture: String,
-        cpuType: UInt32,
-        cpuSubtype: UInt32,
-        fileType: String,
-        fileTypeCode: UInt32,
-        sliceOffset: UInt64,
-        sliceSize: UInt64,
-        uuid: String?,
-        buildVersion: MachOBuildVersionInfo?,
-        encryptionInfo: MachOEncryptionInfo?,
-        segments: [MachOSegmentInfo],
-        linkedLibraries: [MachODylibDependency],
-        rpaths: [String],
-        symbols: [MachOSymbolRecord],
-        hasSymtab: Bool,
-        declaredSymbolCount: Int,
-        metadataSummary: MachOMetadataSummary,
-        codeSignature: MachOCodeSignatureInfo?,
-        warnings: [AnalysisWarning]
-    ) {
-        self.architecture = architecture
-        self.cpuType = cpuType
-        self.cpuSubtype = cpuSubtype
-        self.fileType = fileType
-        self.fileTypeCode = fileTypeCode
-        self.sliceOffset = sliceOffset
-        self.sliceSize = sliceSize
-        self.uuid = uuid
-        self.buildVersion = buildVersion
-        self.encryptionInfo = encryptionInfo
-        self.segments = segments
-        self.linkedLibraries = linkedLibraries
-        self.rpaths = rpaths
-        self.symbols = symbols
-        self.hasSymtab = hasSymtab
-        self.declaredSymbolCount = declaredSymbolCount
-        self.metadataSummary = metadataSummary
-        self.codeSignature = codeSignature
-        self.warnings = warnings
+        self.derEntitlements = derEntitlements
+        self.codeDirectoryHashHex = codeDirectoryHashHex
+        self.teamIdentifier = teamIdentifier
     }
 
-    /// Translates a virtual memory address to a slice-relative file offset.
-    public func fileOffset(forVMAddress vmAddress: UInt64) -> UInt64? {
-        for segment in segments {
-            if let mapped = segment.fileOffset(forVMAddress: vmAddress) {
-                return mapped
-            }
-        }
-        return nil
+    private enum CodingKeys: String, CodingKey {
+        case dataOffset, dataSize, isSigned, isAdHoc, hasEntitlementsXML, hasEntitlementsDER
+        case entitlements, codeDirectoryIdentifier, derEntitlements, codeDirectoryHashHex, teamIdentifier
     }
 
-    /// Translates a virtual memory address to an absolute file offset (adding `sliceOffset`).
-    public func absoluteFileOffset(forVMAddress vmAddress: UInt64) -> UInt64? {
-        guard let relOffset = fileOffset(forVMAddress: vmAddress) else { return nil }
-        let (absOffset, overflow) = sliceOffset.addingReportingOverflow(relOffset)
-        return overflow ? nil : absOffset
-    }
-
-    /// Translates a slice-relative file offset to its mapped virtual memory address.
-    public func vmAddress(forFileOffset fileOffset: UInt64) -> UInt64? {
-        for segment in segments {
-            if let mapped = segment.vmAddress(forFileOffset: fileOffset) {
-                return mapped
-            }
-        }
-        return nil
-    }
-
-    public var hasDWARFSections: Bool {
-        segments.contains { $0.name == "__DWARF" }
-    }
-}
-
-/// Complete Mach-O inspection report covering a thin binary or Universal FAT container.
-public struct MachOBinaryReport: Codable, Hashable, Sendable {
-    public let relativePath: String
-    public let artifactDigest: String
-    public let isUniversalFat: Bool
-    public let isFat64: Bool
-    public let totalBytes: UInt64
-    public let slices: [MachOSliceReport]
-    public let warnings: [AnalysisWarning]
-
-    public init(
-        relativePath: String,
-        artifactDigest: String,
-        isUniversalFat: Bool,
-        isFat64: Bool,
-        totalBytes: UInt64,
-        slices: [MachOSliceReport],
-        warnings: [AnalysisWarning]
-    ) {
-        self.relativePath = relativePath
-        self.artifactDigest = artifactDigest
-        self.isUniversalFat = isUniversalFat
-        self.isFat64 = isFat64
-        self.totalBytes = totalBytes
-        self.slices = slices
-        self.warnings = warnings
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.dataOffset = try c.decode(UInt64.self, forKey: .dataOffset)
+        self.dataSize = try c.decode(UInt64.self, forKey: .dataSize)
+        self.isSigned = try c.decode(Bool.self, forKey: .isSigned)
+        self.isAdHoc = try c.decode(Bool.self, forKey: .isAdHoc)
+        self.hasEntitlementsXML = try c.decode(Bool.self, forKey: .hasEntitlementsXML)
+        self.hasEntitlementsDER = try c.decode(Bool.self, forKey: .hasEntitlementsDER)
+        self.entitlements = try c.decode([String: String].self, forKey: .entitlements)
+        self.codeDirectoryIdentifier = try c.decodeIfPresent(String.self, forKey: .codeDirectoryIdentifier)
+        self.derEntitlements = try c.decodeIfPresent([String: String].self, forKey: .derEntitlements) ?? [:]
+        self.codeDirectoryHashHex = try c.decodeIfPresent(String.self, forKey: .codeDirectoryHashHex)
+        self.teamIdentifier = try c.decodeIfPresent(String.self, forKey: .teamIdentifier)
     }
 }

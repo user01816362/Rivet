@@ -3,84 +3,6 @@ import RivetAnalysis
 import RivetCore
 import RivetDesignSystem
 import SwiftUI
-import UIKit
-
-/// Shared neutral Graphite formatting and presentation helpers for Rivet's inspector surfaces.
-enum InspectorFormatting {
-    static func formatBytes(_ bytes: UInt64, locale: Locale) -> String {
-        let style = ByteCountFormatStyle(style: .file).locale(locale)
-        return Int64(clamping: bytes).formatted(style)
-    }
-
-    static func formatSignedBytes(_ delta: Int64, locale: Locale) -> String {
-        let style = ByteCountFormatStyle(style: .file).locale(locale)
-        if delta == 0 {
-            return Int64(0).formatted(style)
-        }
-        let magnitude = Int64(clamping: delta.magnitude)
-        let formatted = magnitude.formatted(style)
-        return delta > 0 ? "+\(formatted)" : "−\(formatted)"
-    }
-
-    static func hex(_ value: UInt64) -> String {
-        "0x\(String(value, radix: 16))"
-    }
-
-    static func shortDigest(_ digest: String, prefixLength: Int = 12) -> String {
-        String(digest.prefix(max(4, prefixLength)))
-    }
-
-    static func mapCertainty(
-        _ certainty: RivetAnalysis.EvidenceCertainty
-    ) -> RivetDesignSystem.EvidenceCertainty {
-        switch certainty {
-        case .observed:
-            return .observed
-        case .inferred:
-            return .inferred
-        }
-    }
-
-    static func categoryTitle(_ category: ResourceCategory) -> String {
-        switch category {
-        case .executables:
-            return "Executables"
-        case .frameworks:
-            return "Frameworks"
-        case .assetsAndResources:
-            return "Assets & Resources"
-        case .localizations:
-            return "Localizations"
-        case .metadata:
-            return "Metadata"
-        case .extensions:
-            return "Extensions"
-        case .other:
-            return "Other"
-        }
-    }
-
-    static func coordinateSummary(_ coord: EvidenceCoordinate) -> String {
-        var parts: [String] = [coord.relativePath]
-        if let arch = coord.architecture, !arch.isEmpty {
-            parts.append(arch)
-        }
-        if let off = coord.fileOffset {
-            parts.append("off \(hex(off))")
-        }
-        if let vm = coord.virtualAddress {
-            parts.append("vm \(hex(vm))")
-        }
-        if let line = coord.sourceLine {
-            parts.append("L\(line)")
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    static func copyToPasteboard(_ text: String) {
-        UIPasteboard.general.string = text
-    }
-}
 
 /// Reusable neutral Graphite surface card with optional subtitle and trailing header content.
 struct InspectorSectionCard<Trailing: View, Content: View>: View {
@@ -267,22 +189,37 @@ struct InspectedCoordinateItem: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Sheet presenting an unambiguous `EvidenceCoordinate` (digest, path, arch, parser, offset vs vmaddr).
+/// Sheet presenting an unambiguous `EvidenceCoordinate` (digest, path, arch, parser, offset vs vmaddr)
+/// with 1-tap unpacked binary jump to Hex Viewer or ARM64 Disassembly.
 struct EvidenceCoordinateDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     let item: InspectedCoordinateItem
+    let appState: RivetAppState?
     let onPin: (() -> Void)?
 
     @State private var didCopy = false
     @State private var didPin = false
+    @State private var isResolvingHex = false
+    @State private var jumpError: String? = nil
+
+    init(
+        item: InspectedCoordinateItem,
+        appState: RivetAppState? = nil,
+        onPin: (() -> Void)? = nil
+    ) {
+        self.item = item
+        self.appState = appState
+        self.onPin = onPin
+    }
 
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
         let coord = item.coordinate
         let certaintyTint = coord.certainty == .observed ? palette.statusVerified : palette.statusWarning
+        let canJumpToBinary = appState != nil && (coord.fileOffset != nil || coord.virtualAddress != nil)
 
         NavigationStack {
             ScrollView {
@@ -327,28 +264,29 @@ struct EvidenceCoordinateDetailSheet: View {
                         }
                     }
 
-                    HStack(spacing: 10) {
-                        Button {
-                            InspectorFormatting.copyToPasteboard(
-                                "\(item.title)\n\(InspectorFormatting.coordinateSummary(coord))\nsha256=\(coord.artifactDigest)"
-                            )
-                            didCopy = true
-                        } label: {
-                            Label(didCopy ? "Copied" : "Copy Coordinate", systemImage: didCopy ? "checkmark" : "doc.on.doc")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-
-                        if let onPin {
-                            Button {
-                                onPin()
-                                didPin = true
-                            } label: {
-                                Label(didPin ? "Pinned" : "Pin Finding", systemImage: didPin ? "pin.fill" : "pin")
-                                    .frame(maxWidth: .infinity)
+                    if canJumpToBinary, let appState {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 10) {
+                                binaryJumpButtons(coord: coord, appState: appState, palette: palette)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(palette.graphiteAccent)
+                            VStack(spacing: 10) {
+                                binaryJumpButtons(coord: coord, appState: appState, palette: palette)
+                            }
+                        }
+
+                        if let jumpError {
+                            Text(jumpError)
+                                .font(.caption)
+                                .foregroundStyle(palette.statusWarning)
+                        }
+                    }
+
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            coordinateActionButtons(coord: coord, palette: palette)
+                        }
+                        VStack(spacing: 10) {
+                            coordinateActionButtons(coord: coord, palette: palette)
                         }
                     }
                 }
@@ -362,6 +300,82 @@ struct EvidenceCoordinateDetailSheet: View {
                     Button("Done") { dismiss() }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func binaryJumpButtons(
+        coord: EvidenceCoordinate,
+        appState: RivetAppState,
+        palette: RivetPalette
+    ) -> some View {
+        Button {
+            Task { await performBinaryJump(coord: coord, appState: appState, includeARM64: false) }
+        } label: {
+            Label("Open in Hex", systemImage: "number.square")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+        .disabled(isResolvingHex)
+
+        Button {
+            Task { await performBinaryJump(coord: coord, appState: appState, includeARM64: true) }
+        } label: {
+            Label("Disassemble Here", systemImage: "cpu")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(palette.graphiteAccent)
+        .disabled(isResolvingHex)
+    }
+
+    @ViewBuilder
+    private func coordinateActionButtons(coord: EvidenceCoordinate, palette: RivetPalette) -> some View {
+        Button {
+            InspectorFormatting.copyToPasteboard(
+                "\(item.title)\n\(InspectorFormatting.coordinateSummary(coord))\nsha256=\(coord.artifactDigest)"
+            )
+            didCopy = true
+        } label: {
+            Label(didCopy ? "Copied" : "Copy Coordinate", systemImage: didCopy ? "checkmark" : "doc.on.doc")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+
+        if let onPin {
+            Button {
+                onPin()
+                didPin = true
+            } label: {
+                Label(didPin ? "Pinned" : "Pin Finding", systemImage: didPin ? "pin.fill" : "pin")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(palette.graphiteAccent)
+        }
+    }
+
+    private func performBinaryJump(
+        coord: EvidenceCoordinate,
+        appState: RivetAppState,
+        includeARM64: Bool
+    ) async {
+        isResolvingHex = true
+        jumpError = nil
+        defer { isResolvingHex = false }
+
+        let opened = await InspectorFormatting.resolveAndOpenHex(
+            appState: appState,
+            artifactDigest: coord.artifactDigest,
+            binaryRelativePath: coord.relativePath,
+            fileOffset: coord.fileOffset,
+            vmAddress: coord.virtualAddress,
+            includeARM64: includeARM64
+        )
+        if opened {
+            dismiss()
+        } else {
+            jumpError = "Unable to unpack '\(coord.relativePath)' for direct hex inspection."
         }
     }
 }

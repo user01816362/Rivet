@@ -77,7 +77,9 @@ public final class EvidenceSearchIndex: @unchecked Sendable {
         try? FileManager.default.removeItem(at: stagingURL)
         do {
             try populateStagingSQLite(at: stagingURL)
+            try? APFSStorageHelper.setExcludedFromBackup(true, at: stagingURL)
             try EvidenceJSONLStore.replaceFileAtomically(stagingURL: stagingURL, destinationURL: destinationURL)
+            try? APFSStorageHelper.setExcludedFromBackup(true, at: destinationURL)
         } catch {
             try? FileManager.default.removeItem(at: stagingURL)
             throw error
@@ -95,6 +97,7 @@ public final class EvidenceSearchIndex: @unchecked Sendable {
         }
         defer { sqlite3_close(db) }
 
+        sqlite3_busy_timeout(db, 3_000)
         try execSQL(db, sql: "PRAGMA cache_size = -2000;")
         try execSQL(db, sql: "PRAGMA journal_mode = DELETE;")
         try execSQL(db, sql: "PRAGMA synchronous = NORMAL;")
@@ -212,6 +215,7 @@ public final class EvidenceSearchIndex: @unchecked Sendable {
 
         try execSQL(db, sql: "COMMIT;")
         try execSQL(db, sql: "CREATE INDEX idx_evidence_scope_arch ON evidence_items(scope, architecture);")
+        try execSQL(db, sql: "INSERT INTO evidence_fts(evidence_fts) VALUES('optimize');")
     }
 
     // MARK: - SQLite Query Execution
@@ -226,6 +230,8 @@ public final class EvidenceSearchIndex: @unchecked Sendable {
         }
         defer { sqlite3_close(db) }
 
+        sqlite3_busy_timeout(db, 3_000)
+        try execSQL(db, sql: "PRAGMA query_only = ON;")
         try execSQL(db, sql: "PRAGMA cache_size = -2000;")
 
         let trimmed = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -344,7 +350,8 @@ public final class EvidenceSearchIndex: @unchecked Sendable {
     }
 
     private func bindText(_ stmt: OpaquePointer, index: Int32, value: String) {
-        value.withCString { cStr in
+        let sanitized = value.contains("\0") ? value.replacingOccurrences(of: "\0", with: "") : value
+        sanitized.withCString { cStr in
             sqlite3_bind_text(stmt, index, cStr, -1, Self.sqliteTransient)
         }
     }

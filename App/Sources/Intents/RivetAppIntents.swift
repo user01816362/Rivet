@@ -222,7 +222,7 @@ struct CompareBuildsIntent: AppIntent, LongRunningIntent, CancellableIntent {
                 reasonLabel = "timed out"
             case .userCancelled:
                 reasonLabel = "was cancelled"
-            @unknown default:
+            default:
                 reasonLabel = "stopped"
             }
             Task { @MainActor in

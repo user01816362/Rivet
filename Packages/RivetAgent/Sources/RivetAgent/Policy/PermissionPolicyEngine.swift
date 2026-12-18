@@ -155,7 +155,7 @@ public enum PermissionPolicyEngine {
         }
 
         switch tool.sideEffect {
-        case .readOnly:
+        case .readOnly, .uiNavigation:
             if let outsidePath = firstPathOutsideScope(arguments: arguments, allowedRoots: scope.allowedRelativeRoots) {
                 return .requiresUserApproval(
                     reason: "Path '\(outsidePath)' is outside the authorized Inspect roots (\(scope.allowedRelativeRoots.joined(separator: ", "))).",

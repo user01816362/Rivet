@@ -7,7 +7,10 @@ enum EvidenceJSONLStore {
     private static let maxJSONLLineBytes = 512 * 1024
 
     static func writeCanonicalJSONL(_ records: [EvidenceRecord], in directoryURL: URL, to jsonlURL: URL) throws {
-        let stagingJSONL = directoryURL.appendingPathComponent("all.jsonl.staging", isDirectory: false)
+        let stagingJSONL = directoryURL.appendingPathComponent(
+            "\(jsonlURL.lastPathComponent).staging-\(UUID().uuidString)",
+            isDirectory: false
+        )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
 
@@ -71,7 +74,11 @@ enum EvidenceJSONLStore {
             }
             if !tokens.isEmpty {
                 let haystack = "\(record.title)\n\(record.body)\n\(record.coordinate.relativePath)".lowercased()
-                let haystackTokens = FTS5QuerySanitizer.extractTokens(from: haystack)
+                let haystackTokens = FTS5QuerySanitizer.extractTokens(
+                    from: haystack,
+                    deduplicate: false,
+                    maxTokens: nil
+                )
                 let allMatch = tokens.allSatisfy { queryTok in
                     haystackTokens.contains { $0.hasPrefix(queryTok) }
                 }
@@ -88,10 +95,13 @@ enum EvidenceJSONLStore {
     }
 
     /// Streams newline-delimited JSON records in fixed 64 KiB chunks via `BoundedFileReader`.
+    /// Oversized lines exceeding `maxJSONLLineBytes` are skipped cleanly to the next `0x0A`
+    /// without emitting corrupt mid-line JSON fragments.
     static func streamLines(from jsonlURL: URL, _ handler: (Data) throws -> Void) throws {
         let reader = try BoundedFileReader(url: jsonlURL)
         var offset: UInt64 = 0
         var lineBuffer = Data()
+        var droppingOversizedLine = false
 
         while offset < reader.fileSize {
             let chunk = try reader.readUpTo(offset: offset, maxCount: streamChunkSize)
@@ -100,6 +110,17 @@ enum EvidenceJSONLStore {
 
             var sliceStart = chunk.startIndex
             while sliceStart < chunk.endIndex {
+                if droppingOversizedLine {
+                    if let nl = chunk[sliceStart..<chunk.endIndex].firstIndex(of: 0x0A) {
+                        droppingOversizedLine = false
+                        lineBuffer.removeAll(keepingCapacity: true)
+                        sliceStart = chunk.index(after: nl)
+                    } else {
+                        break
+                    }
+                    continue
+                }
+
                 if let nl = chunk[sliceStart..<chunk.endIndex].firstIndex(of: 0x0A) {
                     let pieceCount = nl - sliceStart
                     if lineBuffer.count + pieceCount <= maxJSONLLineBytes {
@@ -116,12 +137,13 @@ enum EvidenceJSONLStore {
                         lineBuffer.append(chunk[sliceStart..<chunk.endIndex])
                     } else {
                         lineBuffer.removeAll(keepingCapacity: true)
+                        droppingOversizedLine = true
                     }
                     break
                 }
             }
         }
-        if !lineBuffer.isEmpty {
+        if !droppingOversizedLine, !lineBuffer.isEmpty {
             try handler(lineBuffer)
         }
     }

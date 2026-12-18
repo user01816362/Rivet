@@ -1,23 +1,12 @@
-import Darwin
 import Foundation
 import RivetCore
 
 /// Transactional SDK discovery and atomic staging installer.
-/// Validates manifests, SHA-256 digests, and path safety; retains the previous working SDK
-/// in `.previous` across atomic swaps; rolls back cleanly on any failure; and explicitly
-/// refuses bundling or redistributing proprietary Apple SDKs.
+/// Validates manifests, SHA-256 digests, and post-staging symlink safety; retains the previous
+/// working SDK and metadata in `.previous` across atomic swaps; rolls back cleanly on any failure;
+/// and explicitly refuses bundling or redistributing proprietary Apple SDKs.
 public struct SDKManager: Sendable {
     public let sdksRootURL: URL
-
-    private static let forbiddenProvenanceTokens: [String] = [
-        "bundled-apple-sdk",
-        "bundled-proprietary",
-        "redistributed-apple",
-        "redistributed-xcode",
-        "embedded-xcode-sdk",
-        "repackaged-apple-sdk",
-        "unauthorized-sdk"
-    ]
 
     public init(sdksRootURL: URL) {
         self.sdksRootURL = sdksRootURL
@@ -29,9 +18,9 @@ public struct SDKManager: Sendable {
         guard FileManager.default.fileExists(atPath: registryURL.path) else {
             return []
         }
-        let records = try loadRegistry()
+        let records = try SDKValidationHelper.loadRegistry(at: registryURL)
         let verified = records.filter { record in
-            guard SafePath.isSafeSingleComponent(record.id) else { return false }
+            guard SDKValidationHelper.isValidSDKID(record.id) else { return false }
             let candidateURL = URL(fileURLWithPath: record.installedPath)
             guard (try? SafePath.validateInsideRoot(candidateURL, root: sdksRootURL)) != nil else {
                 return false
@@ -45,16 +34,16 @@ public struct SDKManager: Sendable {
         }
     }
 
-    /// Validates, stages, verifies SHA-256 integrity, and atomically installs an authorized
-    /// imported SDK archive or directory. Always preserves the previous working SDK on failure.
+    /// Validates, stages, re-verifies symlinks + SHA-256 integrity, and atomically installs an
+    /// authorized imported SDK archive or directory. Always preserves the previous working SDK on failure.
     public func stageAndInstallImportedSDK(
         from archiveOrDir: URL,
         manifest: SDKManifestInput,
         onPhaseChange: (@Sendable (SDKStagePhase) -> Void)? = nil
     ) throws -> InstalledSDKRecord {
         onPhaseChange?(.validatingManifest)
-        try validateManifest(manifest)
-        let isDirectorySource = try validateSourceSafety(at: archiveOrDir)
+        try SDKValidationHelper.validateManifest(manifest)
+        let isDirectorySource = try SDKValidationHelper.validateSourceSafety(at: archiveOrDir)
 
         do {
             try FileManager.default.createDirectory(at: sdksRootURL, withIntermediateDirectories: true)
@@ -88,6 +77,14 @@ public struct SDKManager: Sendable {
                 reason: error.localizedDescription,
                 rolledBack: true
             )
+        }
+
+        // Post-staging symlink verification eliminates TOCTOU races between pre-check and clone/copy.
+        do {
+            try SDKValidationHelper.verifyStagedSafety(at: stagingURL, expectsDirectory: isDirectorySource)
+        } catch {
+            onPhaseChange?(.rolledBack)
+            throw error
         }
 
         onPhaseChange?(.verifyingDigest)
@@ -132,21 +129,36 @@ public struct SDKManager: Sendable {
         return installedRecord
     }
 
-    /// Explicitly rolls back an installed SDK slot to the retained copy stored in `.previous`.
+    /// Explicitly rolls back an installed SDK slot to the retained copy stored in `.previous`,
+    /// keeping `registry.json` and disk strictly synchronized on both success and failure.
     public func rollbackToPreviousSDK(id: String) throws -> InstalledSDKRecord? {
-        guard SafePath.isSafeSingleComponent(id) else {
-            throw RivetCoreError.invalidPathComponent(component: id)
+        guard SDKValidationHelper.isValidSDKID(id) else {
+            throw RivetWorkbenchError.sdkManifestInvalid(
+                reason: "SDK id '\(id)' is invalid or reserved."
+            )
         }
         let previousRoot = try SafePath.resolve(relativePath: ".previous", inside: sdksRootURL)
         let previousSlotURL = try SafePath.resolve(relativePath: id, inside: previousRoot)
         let previousMetaURL = try SafePath.resolve(relativePath: "\(id).json", inside: previousRoot)
         let activeURL = try SafePath.resolve(relativePath: id, inside: sdksRootURL)
 
-        guard FileManager.default.fileExists(atPath: previousSlotURL.path) else {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: previousSlotURL.path) else {
             return nil
         }
 
-        let fm = FileManager.default
+        // Decode and verify rollback metadata BEFORE mutating disk so registry.json can never drift.
+        let restoredRecord: InstalledSDKRecord
+        do {
+            restoredRecord = try SDKValidationHelper.decodeRecordMetadata(at: previousMetaURL)
+        } catch {
+            throw RivetWorkbenchError.sdkInstallFailed(
+                stage: "sdk-rollback",
+                reason: "Rollback metadata missing or unreadable for SDK '\(id)': \(error.localizedDescription)",
+                rolledBack: true
+            )
+        }
+
         let displacedURL = try SafePath.resolve(
             relativePath: ".rollback-displaced-\(UUID().uuidString.lowercased())",
             inside: sdksRootURL
@@ -164,8 +176,17 @@ public struct SDKManager: Sendable {
 
         do {
             try fm.moveItem(at: previousSlotURL, to: activeURL)
+            var registry = (try? SDKValidationHelper.loadRegistry(at: registryURL)) ?? []
+            registry.removeAll { $0.id == id }
+            registry.append(restoredRecord)
+            try SDKValidationHelper.saveRegistry(registry, to: registryURL)
+            try? fm.removeItem(at: previousMetaURL)
+            return restoredRecord
         } catch {
-            if hadActive {
+            if fm.fileExists(atPath: activeURL.path) {
+                try? fm.moveItem(at: activeURL, to: previousSlotURL)
+            }
+            if hadActive, fm.fileExists(atPath: displacedURL.path) {
                 try? fm.moveItem(at: displacedURL, to: activeURL)
             }
             throw RivetWorkbenchError.sdkInstallFailed(
@@ -174,24 +195,6 @@ public struct SDKManager: Sendable {
                 rolledBack: true
             )
         }
-
-        let restoredRecord: InstalledSDKRecord?
-        if let metaData = try? Data(contentsOf: previousMetaURL) {
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            restoredRecord = try? decoder.decode(InstalledSDKRecord.self, from: metaData)
-            try? fm.removeItem(at: previousMetaURL)
-        } else {
-            restoredRecord = nil
-        }
-
-        if let restoredRecord {
-            var registry = (try? loadRegistry()) ?? []
-            registry.removeAll { $0.id == id }
-            registry.append(restoredRecord)
-            try saveRegistry(registry)
-        }
-        return restoredRecord
     }
 
     // MARK: - Private Helpers
@@ -214,21 +217,20 @@ public struct SDKManager: Sendable {
 
         let previousSlotURL = try SafePath.resolve(relativePath: manifest.id, inside: previousRoot)
         let previousMetaURL = try SafePath.resolve(relativePath: "\(manifest.id).json", inside: previousRoot)
-        let olderPreviousTemp = try SafePath.resolve(
-            relativePath: ".old-prev-\(UUID().uuidString.lowercased())",
-            inside: previousRoot
-        )
+        let opID = UUID().uuidString.lowercased()
+        let olderPreviousTemp = try SafePath.resolve(relativePath: ".old-prev-\(opID)", inside: previousRoot)
+        let olderMetaTemp = try SafePath.resolve(relativePath: ".old-meta-\(opID).json", inside: previousRoot)
 
-        var existingRegistry = (try? loadRegistry()) ?? []
+        var existingRegistry = (try? SDKValidationHelper.loadRegistry(at: registryURL)) ?? []
         let previousRecord = existingRegistry.first { $0.id == manifest.id }
         let hadActive = fm.fileExists(atPath: activeURL.path)
         var movedActiveToPrevious = false
         var stashedOlderPrevious = false
+        var stashedOlderMeta = false
 
         defer {
-            if fm.fileExists(atPath: olderPreviousTemp.path) {
-                try? fm.removeItem(at: olderPreviousTemp)
-            }
+            if fm.fileExists(atPath: olderPreviousTemp.path) { try? fm.removeItem(at: olderPreviousTemp) }
+            if fm.fileExists(atPath: olderMetaTemp.path) { try? fm.removeItem(at: olderMetaTemp) }
         }
 
         if hadActive {
@@ -236,13 +238,16 @@ public struct SDKManager: Sendable {
                 try fm.moveItem(at: previousSlotURL, to: olderPreviousTemp)
                 stashedOlderPrevious = true
             }
+            if fm.fileExists(atPath: previousMetaURL.path) {
+                try fm.moveItem(at: previousMetaURL, to: olderMetaTemp)
+                stashedOlderMeta = true
+            }
             do {
                 try fm.moveItem(at: activeURL, to: previousSlotURL)
                 movedActiveToPrevious = true
             } catch {
-                if stashedOlderPrevious {
-                    try? fm.moveItem(at: olderPreviousTemp, to: previousSlotURL)
-                }
+                if stashedOlderPrevious { try? fm.moveItem(at: olderPreviousTemp, to: previousSlotURL) }
+                if stashedOlderMeta { try? fm.moveItem(at: olderMetaTemp, to: previousMetaURL) }
                 onPhaseChange?(.rolledBack)
                 throw RivetWorkbenchError.sdkInstallFailed(
                     stage: "sdk-retain-previous",
@@ -256,8 +261,8 @@ public struct SDKManager: Sendable {
             try fm.moveItem(at: stagingURL, to: activeURL)
             stagingConsumed = true
 
-            if let previousRecord {
-                try writeRecordMetadata(previousRecord, to: previousMetaURL)
+            if movedActiveToPrevious, let previousRecord {
+                try SDKValidationHelper.writeRecordMetadata(previousRecord, to: previousMetaURL)
             }
 
             let measurement = APFSStorageHelper.measureDirectory(at: activeURL)
@@ -279,17 +284,17 @@ public struct SDKManager: Sendable {
 
             existingRegistry.removeAll { $0.id == manifest.id }
             existingRegistry.append(newRecord)
-            try saveRegistry(existingRegistry)
+            try SDKValidationHelper.saveRegistry(existingRegistry, to: registryURL)
             return newRecord
         } catch {
-            if fm.fileExists(atPath: activeURL.path) {
-                try? fm.removeItem(at: activeURL)
-            }
-            if movedActiveToPrevious {
-                try? fm.moveItem(at: previousSlotURL, to: activeURL)
-            }
+            if fm.fileExists(atPath: activeURL.path) { try? fm.removeItem(at: activeURL) }
+            if movedActiveToPrevious { try? fm.moveItem(at: previousSlotURL, to: activeURL) }
+            if fm.fileExists(atPath: previousMetaURL.path) { try? fm.removeItem(at: previousMetaURL) }
             if stashedOlderPrevious, fm.fileExists(atPath: olderPreviousTemp.path) {
                 try? fm.moveItem(at: olderPreviousTemp, to: previousSlotURL)
+            }
+            if stashedOlderMeta, fm.fileExists(atPath: olderMetaTemp.path) {
+                try? fm.moveItem(at: olderMetaTemp, to: previousMetaURL)
             }
             onPhaseChange?(.rolledBack)
             throw RivetWorkbenchError.sdkInstallFailed(
@@ -298,105 +303,5 @@ public struct SDKManager: Sendable {
                 rolledBack: true
             )
         }
-    }
-
-    private func validateManifest(_ manifest: SDKManifestInput) throws {
-        if manifest.isProprietaryBundledAttempt {
-            throw RivetWorkbenchError.sdkProprietaryRedistributionForbidden(
-                reason: "Rivet does not bundle or redistribute proprietary Apple SDKs. Use an authorized user import instead."
-            )
-        }
-
-        let loweredProvenance = manifest.provenance.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let loweredName = manifest.name.lowercased()
-        for token in Self.forbiddenProvenanceTokens where loweredProvenance.contains(token) {
-            throw RivetWorkbenchError.sdkProprietaryRedistributionForbidden(
-                reason: "Provenance '\(manifest.provenance)' indicates bundled or redistributed proprietary Apple SDK content."
-            )
-        }
-        if loweredProvenance.contains("redistribut") && (loweredName.contains("ios") || loweredName.contains("apple") || loweredName.contains("xcode")) {
-            throw RivetWorkbenchError.sdkProprietaryRedistributionForbidden(
-                reason: "Redistributing proprietary Apple SDK '\(manifest.name)' is forbidden."
-            )
-        }
-
-        guard SafePath.isSafeSingleComponent(manifest.id) else {
-            throw RivetWorkbenchError.sdkManifestInvalid(reason: "SDK id '\(manifest.id)' is not a safe identifier.")
-        }
-        guard !manifest.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !manifest.platform.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !manifest.version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !manifest.targetTriple.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !manifest.minimumOS.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !loweredProvenance.isEmpty,
-              !manifest.compilerPairing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw RivetWorkbenchError.sdkManifestInvalid(reason: "Required SDK manifest metadata fields must be non-empty.")
-        }
-
-        let digest = manifest.expectedSHA256.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard digest.count == 64, digest.unicodeScalars.allSatisfy({ Self.isHexScalar($0) }) else {
-            throw RivetWorkbenchError.sdkManifestInvalid(
-                reason: "expectedSHA256 must be a valid 64-character hexadecimal SHA-256 digest."
-            )
-        }
-    }
-
-    private func validateSourceSafety(at sourceURL: URL) throws -> Bool {
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: sourceURL.path, isDirectory: &isDir) else {
-            throw RivetWorkbenchError.sdkManifestInvalid(reason: "SDK source path does not exist: '\(sourceURL.path)'.")
-        }
-        if isDir.boolValue {
-            try verifyNoEscapingSymlinks(in: sourceURL, root: sourceURL)
-            return true
-        }
-        _ = try BoundedFileReader(url: sourceURL)
-        return false
-    }
-
-    private func verifyNoEscapingSymlinks(in directory: URL, root: URL) throws {
-        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-        for name in names {
-            guard SafePath.isSafeSingleComponent(name) else {
-                throw RivetCoreError.invalidPathComponent(component: name)
-            }
-            let childURL = directory.appendingPathComponent(name)
-            var st = stat()
-            guard childURL.path.withCString({ Darwin.lstat($0, &st) }) == 0 else { continue }
-            let fileType = st.st_mode & S_IFMT
-            if fileType == S_IFLNK {
-                _ = try SafePath.validateInsideRoot(childURL, root: root)
-            } else if fileType == S_IFDIR {
-                try verifyNoEscapingSymlinks(in: childURL, root: root)
-            }
-        }
-    }
-
-    private func loadRegistry() throws -> [InstalledSDKRecord] {
-        let data = try Data(contentsOf: registryURL)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode([InstalledSDKRecord].self, from: data)
-    }
-
-    private func saveRegistry(_ records: [InstalledSDKRecord]) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(records)
-        try data.write(to: registryURL, options: [.atomic])
-    }
-
-    private func writeRecordMetadata(_ record: InstalledSDKRecord, to url: URL) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(record)
-        try data.write(to: url, options: [.atomic])
-    }
-
-    private static func isHexScalar(_ scalar: UnicodeScalar) -> Bool {
-        let v = scalar.value
-        return (v >= 0x30 && v <= 0x39) || (v >= 0x41 && v <= 0x46) || (v >= 0x61 && v <= 0x66)
     }
 }

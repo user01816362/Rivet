@@ -34,7 +34,9 @@ public enum RivetAnalysisError: Error, LocalizedError, Equatable, Sendable {
     case zipEntryNotFound(path: String)
     case zipCRCMismatch(path: String, expected: UInt32, actual: UInt32)
     case unsafeArchivePath(path: String)
+    case zipSymlinkEntry(path: String)
     case decompressionFailed(path: String, reason: String)
+    case invalidStaticArchive(reason: String)
 
     // Mach-O parsing errors
     case invalidMachOMagic(magic: UInt32)
@@ -46,6 +48,8 @@ public enum RivetAnalysisError: Error, LocalizedError, Equatable, Sendable {
     // Inventory & sniffing errors
     case unsupportedArtifact(path: String, reason: String)
     case invalidPropertyList(path: String, reason: String)
+    case invalidProvisioningProfile(reason: String)
+    case invalidPattern(reason: String)
 
     // Search index errors
     case sqliteError(operation: String, code: Int32, message: String)
@@ -138,12 +142,26 @@ public enum RivetAnalysisError: Error, LocalizedError, Equatable, Sendable {
                 message: "Rejected unsafe archive entry path '\(path)'.",
                 nextAction: "Archive entries must be clean relative paths without '..', leading '/', or '\\'."
             )
+        case .zipSymlinkEntry(let path):
+            return RivetStructuredError(
+                code: "analysis.zip.symlink-entry",
+                stage: "zip-safety",
+                message: "Rejected symbolic link entry '\(path)' during archive extraction.",
+                nextAction: "Symlink entries are never extracted or followed."
+            )
         case .decompressionFailed(let path, let reason):
             return RivetStructuredError(
                 code: "analysis.zip.decompression-failed",
                 stage: "zip-read",
                 message: "Failed to decompress '\(path)': \(reason).",
                 nextAction: "Confirm the entry contains a valid raw DEFLATE stream."
+            )
+        case .invalidStaticArchive(let reason):
+            return RivetStructuredError(
+                code: "analysis.ar.invalid",
+                stage: "static-archive-parse",
+                message: "Invalid BSD static archive (.a): \(reason).",
+                nextAction: "Provide a valid Unix ar archive starting with '!<arch>\\n'."
             )
         case .invalidMachOMagic(let magic):
             return RivetStructuredError(
@@ -193,6 +211,20 @@ public enum RivetAnalysisError: Error, LocalizedError, Equatable, Sendable {
                 stage: "plist-parse",
                 message: "Failed to parse property list '\(path)': \(reason).",
                 nextAction: "Check property list XML or binary syntax."
+            )
+        case .invalidProvisioningProfile(let reason):
+            return RivetStructuredError(
+                code: "analysis.provisioning.invalid",
+                stage: "provisioning-parse",
+                message: "Failed to parse .mobileprovision profile: \(reason).",
+                nextAction: "Verify the file contains a CMS-wrapped Apple XML property list."
+            )
+        case .invalidPattern(let reason):
+            return RivetStructuredError(
+                code: "analysis.pattern.invalid",
+                stage: "pattern-scan",
+                message: "Invalid hex pattern: \(reason).",
+                nextAction: "Provide space-separated hex bytes or '??' wildcards."
             )
         case .sqliteError(let operation, let code, let message):
             return RivetStructuredError(

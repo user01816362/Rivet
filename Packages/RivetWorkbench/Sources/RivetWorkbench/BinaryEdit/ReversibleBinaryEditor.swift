@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import RivetCore
 
-/// Bounded hex reader and strictly reversible scratch-copy binary patcher.
+/// Bounded hex reader, byte-pattern scanner, and strictly reversible scratch-copy binary patcher.
 /// Never mutates original files, rejects stale/overlapping/size-changing/encrypted inputs,
 /// and always surfaces code-signature invalidation warnings.
 public enum ReversibleBinaryEditor {
@@ -13,11 +13,15 @@ public enum ReversibleBinaryEditor {
         + "A patched binary never retains its original signature; rebuild from source when available or re-sign explicitly."
 
     /// Reads a bounded hex page (max 4,096 bytes) via `BoundedFileReader`.
+    /// When `includeARM64` is `true`, translates `offset` into the Mach-O slice's true `vmAddress`
+    /// before disassembling so branch and `ADRP` targets resolve against virtual memory addresses.
     public static func readHexPage(
         at url: URL,
         offset: UInt64,
         length: Int = 256,
-        includeARM64: Bool = false
+        includeARM64: Bool = false,
+        symbols: [UInt64: String] = [:],
+        strings: [UInt64: String] = [:]
     ) throws -> HexPage {
         guard length >= 0 else {
             throw RivetCoreError.offsetOutOfBounds(offset: offset, requested: length, fileSize: 0)
@@ -28,16 +32,48 @@ public enum ReversibleBinaryEditor {
 
         let reader = try BoundedFileReader(url: url)
         let data = try reader.readUpTo(offset: offset, maxCount: length)
-        let formattedLines = formatHexLines(bytes: data, baseOffset: offset)
-        let arm64Lines = includeARM64 ? ARM64DecoderSummary.summarize(bytes: data, baseOffset: offset) : []
+        let formattedLines = BinaryByteScanner.formatHexLines(bytes: data, baseOffset: offset)
+        let baseVMAddress = MachOPatchInspector.translateFileOffsetToVMAddress(offset, reader: reader)
+
+        let structured: [ARM64InstructionLine]
+        let arm64Lines: [String]
+        if includeARM64 {
+            let effectiveVM = baseVMAddress ?? offset
+            let decoded = ARM64DecoderSummary.disassemble(
+                bytes: data,
+                baseVMAddress: effectiveVM,
+                baseFileOffset: offset
+            )
+            if symbols.isEmpty && strings.isEmpty {
+                structured = decoded
+            } else {
+                structured = ARM64SymbolicAnnotator.annotate(decoded, symbols: symbols, strings: strings)
+            }
+            arm64Lines = structured.map(\.formattedLine)
+        } else {
+            structured = []
+            arm64Lines = []
+        }
 
         return HexPage(
             offset: offset,
             totalFileSize: reader.fileSize,
             bytes: data,
             formattedLines: formattedLines,
-            arm64Summary: arm64Lines
+            arm64Summary: arm64Lines,
+            baseVMAddress: baseVMAddress,
+            structuredInstructions: structured
         )
+    }
+
+    /// Scans `url` in bounded 4 MiB chunks for occurrences of `pattern`, returning up to `maxMatches`
+    /// ascending file offsets without loading the entire file into memory.
+    public static func findBytes(
+        in url: URL,
+        pattern: Data,
+        maxMatches: Int = 50
+    ) throws -> [UInt64] {
+        try BinaryByteScanner.findBytes(in: url, pattern: pattern, maxMatches: maxMatches)
     }
 
     /// Validates a fixed-size patch plan against the file on disk without mutating any bytes.
@@ -221,7 +257,6 @@ public enum ReversibleBinaryEditor {
             )
         }
 
-        // Re-read every patched range and verify original remained immutable.
         let verifyReader = try BoundedFileReader(url: scratchFileURL)
         for entry in entries {
             let expectedAfter = Data(entry.replacementBytes)
@@ -353,58 +388,5 @@ public enum ReversibleBinaryEditor {
                 reason: "fsync() failed with errno \(errno)"
             )
         }
-    }
-
-    private static func formatHexLines(bytes: Data, baseOffset: UInt64) -> [String] {
-        guard !bytes.isEmpty else { return [] }
-        var lines: [String] = []
-        lines.reserveCapacity((bytes.count + 15) / 16)
-
-        var rowOffset = 0
-        while rowOffset < bytes.count {
-            let (addr, overflow) = baseOffset.addingReportingOverflow(UInt64(rowOffset))
-            let rowAddr = overflow ? baseOffset : addr
-            let addrHex = hexPadded(rowAddr, width: 8)
-            let rowCount = min(16, bytes.count - rowOffset)
-
-            var hexPart = ""
-            hexPart.reserveCapacity(49)
-            var asciiPart = ""
-            asciiPart.reserveCapacity(16)
-
-            for col in 0..<16 {
-                if col == 8 {
-                    hexPart.append(" ")
-                }
-                if col < rowCount, let byte = bytes.rivetReadUInt8(at: rowOffset + col) {
-                    hexPart.append(hexByte(byte))
-                    hexPart.append(col == 15 ? "" : " ")
-                    if byte >= 0x20 && byte <= 0x7E {
-                        asciiPart.append(Character(UnicodeScalar(byte)))
-                    } else {
-                        asciiPart.append(".")
-                    }
-                } else {
-                    hexPart.append(col == 15 ? "  " : "   ")
-                }
-            }
-
-            lines.append("\(addrHex)  \(hexPart)  |\(asciiPart)|")
-            rowOffset += 16
-        }
-        return lines
-    }
-
-    private static func hexByte(_ byte: UInt8) -> String {
-        let digits = Array("0123456789abcdef".utf8)
-        return String(decoding: [digits[Int(byte >> 4)], digits[Int(byte & 0x0F)]], as: UTF8.self)
-    }
-
-    private static func hexPadded(_ value: UInt64, width: Int) -> String {
-        let raw = String(value, radix: 16, uppercase: false)
-        if raw.count >= width {
-            return raw
-        }
-        return String(repeating: "0", count: width - raw.count) + raw
     }
 }

@@ -310,15 +310,17 @@ public struct RivetLocalGitRepository: Sendable {
     }
 
     /// Restores the working tree to the exact verified file snapshot recorded by `commitID`.
+    /// Stages target blobs and backs up existing files first so a mid-loop I/O error rolls back cleanly.
     public func checkoutSnapshot(commitID: String) throws -> GitCommitRecord {
         try requireInitialized()
+        try ensureRivetStoreDirectories()
         guard SafePath.isSafeSingleComponent(commitID),
               let commit = loadCommit(id: commitID) else {
             throw RivetWorkbenchError.gitCommitNotFound(id: commitID)
         }
 
         // Pre-verify all paths and content-addressed blobs before modifying the working tree.
-        var verifiedBlobs: [(relativePath: String, destinationURL: URL, blobURL: URL)] = []
+        var verifiedBlobs: [LocalGitCheckoutHelper.VerifiedBlobEntry] = []
         verifiedBlobs.reserveCapacity(commit.fileManifest.count)
 
         for (relativePath, blobSHA) in commit.fileManifest.sorted(by: { $0.key < $1.key }) {
@@ -335,37 +337,25 @@ public struct RivetLocalGitRepository: Sendable {
             guard actualSHA == blobSHA else {
                 throw RivetWorkbenchError.checkpointIntegrityMismatch(expected: blobSHA, actual: actualSHA)
             }
-            verifiedBlobs.append((normalized, destURL, blobURL))
+            verifiedBlobs.append(
+                LocalGitCheckoutHelper.VerifiedBlobEntry(
+                    relativePath: normalized,
+                    destinationURL: destURL,
+                    blobURL: blobURL
+                )
+            )
         }
 
         let existingWorking = try scanWorkingTreeHashes()
-        let targetPaths = Set(verifiedBlobs.map(\.relativePath))
-
-        for entry in verifiedBlobs {
-            let parent = entry.destinationURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-            let tempURL = parent.appendingPathComponent(".git-checkout-\(UUID().uuidString.prefix(8))")
-            defer {
-                if FileManager.default.fileExists(atPath: tempURL.path) {
-                    try? FileManager.default.removeItem(at: tempURL)
-                }
-            }
-            _ = try APFSStorageHelper.cloneOrCopy(from: entry.blobURL, to: tempURL)
-            if FileManager.default.fileExists(atPath: entry.destinationURL.path) {
-                _ = try FileManager.default.replaceItemAt(entry.destinationURL, withItemAt: tempURL)
-            } else {
-                try FileManager.default.moveItem(at: tempURL, to: entry.destinationURL)
-            }
-        }
-
-        for existingPath in existingWorking.keys where !targetPaths.contains(existingPath) {
-            if let staleURL = try? SafePath.resolve(relativePath: existingPath, inside: rootURL) {
-                try? FileManager.default.removeItem(at: staleURL)
-            }
-        }
-
-        try Data("\(commit.id)\n".utf8).write(to: headFileURL, options: [.atomic])
-        try saveIndex([:])
+        try LocalGitCheckoutHelper.performTransactionalCheckout(
+            verifiedBlobs: verifiedBlobs,
+            existingWorkingPaths: Array(existingWorking.keys),
+            rootURL: rootURL,
+            rivetDirURL: rivetDirURL,
+            headFileURL: headFileURL,
+            targetCommitID: commit.id,
+            clearIndex: { try self.saveIndex([:]) }
+        )
         return commit
     }
 }

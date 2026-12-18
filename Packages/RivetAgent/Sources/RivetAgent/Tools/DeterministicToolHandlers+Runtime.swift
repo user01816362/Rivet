@@ -100,7 +100,7 @@ extension DeterministicToolExecutor {
                 title: "Agent Task \(context.taskID.prefix(8))",
                 projectID: context.workspace.projectID,
                 workspaceRoot: context.workspace.rootURL,
-                activeBackend: .nativeIOSWorkspace
+                activeBackend: context.activeBackend
             )
         }
 

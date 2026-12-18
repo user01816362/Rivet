@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import RivetAnalysis
 import RivetCore
@@ -15,7 +14,9 @@ extension WorkspaceStore {
         let files: [ProjectFileEntry]
     }
 
-    private nonisolated static let maxScannedFilesPerFolder = 400
+    nonisolated static var currentParserSlug: String {
+        SafePath.sanitizedSlug(RivetAnalysisConstants.parserVersion, fallback: "v1")
+    }
 
     nonisolated static func sortProjects(_ list: [ProjectDescriptor]) -> [ProjectDescriptor] {
         list.sorted { lhs, rhs in
@@ -46,7 +47,10 @@ extension WorkspaceStore {
     }
 
     /// Creates the deterministic owned **Atlas** onboarding workspace (Build 48 + Build 49 + `Source/`).
-    nonisolated static func bootstrapAtlasWorkspace(in projectsRoot: URL) throws -> ProjectDescriptor {
+    nonisolated static func bootstrapAtlasWorkspace(
+        in projectsRoot: URL,
+        unpackedRoot: URL = RivetStorageDirectories.unpackedBinariesRootURL
+    ) throws -> ProjectDescriptor {
         let projectID = "atlas"
         let projectRoot = try SafePath.resolve(relativePath: projectID, inside: projectsRoot)
         let layout = ProjectWorkspaceLayout(rootURL: projectRoot, projectID: projectID)
@@ -76,9 +80,8 @@ extension WorkspaceStore {
         )
         try layout.saveDescriptor(descriptor)
 
-        // Pre-populate cached inventories + FTS5 evidence index for instant offline inspection.
-        if let inv48 = try? ensureInventoryAndIndex(for: orig48, cached: nil, layout: layout),
-           let inv49 = try? ensureInventoryAndIndex(for: orig49, cached: nil, layout: layout) {
+        if let inv48 = try? ensureInventoryAndIndex(for: orig48, cached: nil, layout: layout, unpackedRoot: unpackedRoot),
+           let inv49 = try? ensureInventoryAndIndex(for: orig49, cached: nil, layout: layout, unpackedRoot: unpackedRoot) {
             let comparison = BuildComparisonEngine.compare(baseline: inv48, candidate: inv49)
             try? saveComparison(comparison, in: layout)
         }
@@ -98,7 +101,11 @@ extension WorkspaceStore {
             }
         }
 
-        let comparison = loadComparison(in: layout)
+        let comparison = loadComparison(
+            baselineDigest: descriptor?.activeBaselineDigest,
+            candidateDigest: descriptor?.activeCandidateDigest,
+            in: layout
+        )
         let pinned = loadPinnedFindings(in: layout)
         let reports = scanExportedReports(in: layout)
         let handoffs = scanHandoffReceipts(in: layout)
@@ -116,25 +123,36 @@ extension WorkspaceStore {
         )
     }
 
+    /// Loads or computes a version-matched `ArtifactInventory` without rewriting `inventory.json` on cache hits.
     nonisolated static func ensureInventoryAndIndex(
         for original: OriginalArtifactRecord,
         cached: ArtifactInventory?,
-        layout: ProjectWorkspaceLayout
+        layout: ProjectWorkspaceLayout,
+        unpackedRoot: URL = RivetStorageDirectories.unpackedBinariesRootURL
     ) throws -> ArtifactInventory {
-        let inventory: ArtifactInventory
-        if let cached {
-            inventory = cached
-        } else if let diskCached = loadInventoryJSON(digest: original.digest, in: layout) {
-            inventory = diskCached
-        } else {
-            let fileURL = try SafePath.resolve(relativePath: original.relativePath, inside: layout.rootURL)
-            guard FileManager.default.fileExists(atPath: fileURL.path) else {
-                throw WorkspaceStoreError.artifactNotFound(original.originalFilename)
+        if let cached, cached.parserVersion == RivetAnalysisConstants.parserVersion {
+            if !inventoryFileExists(digest: original.digest, in: layout) {
+                try saveInventoryJSON(cached, in: layout)
             }
-            inventory = try ArtifactInventoryEngine.analyze(url: fileURL)
+            try ensureEvidenceSearchIndexOnly(for: cached, in: layout)
+            return cached
         }
-        try saveInventoryAndIndex(inventory, in: layout)
-        return inventory
+        if let diskCached = loadInventoryJSON(digest: original.digest, in: layout) {
+            // Versioned cache hit: do NOT rewrite inventory.json.
+            try ensureEvidenceSearchIndexOnly(for: diskCached, in: layout)
+            return diskCached
+        }
+
+        let fileURL = try SafePath.resolve(relativePath: original.relativePath, inside: layout.rootURL)
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            throw WorkspaceStoreError.artifactNotFound(original.originalFilename)
+        }
+        let fresh = try ArtifactInventoryEngine.analyze(
+            url: fileURL,
+            unpackedBinaryCacheRoot: unpackedRoot
+        )
+        try saveInventoryAndIndex(fresh, in: layout)
+        return fresh
     }
 
     nonisolated static func saveInventoryAndIndex(
@@ -142,11 +160,14 @@ extension WorkspaceStore {
         in layout: ProjectWorkspaceLayout
     ) throws {
         try saveInventoryJSON(inventory, in: layout)
-        let parserSlug = SafePath.sanitizedSlug(RivetAnalysisConstants.parserVersion, fallback: "v1")
-        let indexDir = try SafePath.resolve(
-            relativePath: "\(WorkspaceFolder.evidence.rawValue)/\(inventory.artifactDigest)/\(parserSlug)",
-            inside: layout.rootURL
-        )
+        try ensureEvidenceSearchIndexOnly(for: inventory, in: layout)
+    }
+
+    nonisolated static func ensureEvidenceSearchIndexOnly(
+        for inventory: ArtifactInventory,
+        in layout: ProjectWorkspaceLayout
+    ) throws {
+        let indexDir = try versionedEvidenceDirectory(digest: inventory.artifactDigest, in: layout)
         let index = EvidenceSearchIndex(directoryURL: indexDir)
         if !FileManager.default.fileExists(atPath: index.sqliteURL.path)
             || !FileManager.default.fileExists(atPath: index.jsonlURL.path) {
@@ -155,49 +176,106 @@ extension WorkspaceStore {
         }
     }
 
+    nonisolated static func versionedEvidenceDirectory(
+        digest: String,
+        in layout: ProjectWorkspaceLayout
+    ) throws -> URL {
+        try SafePath.resolve(
+            relativePath: "\(WorkspaceFolder.evidence.rawValue)/\(digest)/\(currentParserSlug)",
+            inside: layout.rootURL
+        )
+    }
+
+    nonisolated static func inventoryFileExists(
+        digest: String,
+        in layout: ProjectWorkspaceLayout
+    ) -> Bool {
+        guard SafePath.isSafeSingleComponent(digest),
+              let dir = try? versionedEvidenceDirectory(digest: digest, in: layout) else {
+            return false
+        }
+        return FileManager.default.fileExists(atPath: dir.appendingPathComponent("inventory.json").path)
+    }
+
     nonisolated static func saveInventoryJSON(
         _ inventory: ArtifactInventory,
         in layout: ProjectWorkspaceLayout
     ) throws {
-        let dir = try SafePath.resolve(
-            relativePath: "\(WorkspaceFolder.evidence.rawValue)/\(inventory.artifactDigest)",
-            inside: layout.rootURL
-        )
+        let dir = try versionedEvidenceDirectory(digest: inventory.artifactDigest, in: layout)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("inventory.json", isDirectory: false)
-        let data = try makeEncoder().encode(inventory)
+        let data = try makeJSONEncoder().encode(inventory)
         try data.write(to: url, options: [.atomic])
     }
 
+    /// Loads `Evidence/<digest>/<parserSlug>/inventory.json`, verifying exact `parserVersion` match.
     nonisolated static func loadInventoryJSON(
         digest: String,
         in layout: ProjectWorkspaceLayout
     ) -> ArtifactInventory? {
         guard SafePath.isSafeSingleComponent(digest),
-              let url = try? SafePath.resolve(
-                relativePath: "\(WorkspaceFolder.evidence.rawValue)/\(digest)/inventory.json",
-                inside: layout.rootURL
-              ),
-              let data = try? Data(contentsOf: url) else {
+              let dir = try? versionedEvidenceDirectory(digest: digest, in: layout) else {
             return nil
         }
-        return try? makeDecoder().decode(ArtifactInventory.self, from: data)
+        let url = dir.appendingPathComponent("inventory.json", isDirectory: false)
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? makeJSONDecoder().decode(ArtifactInventory.self, from: data),
+              decoded.parserVersion == RivetAnalysisConstants.parserVersion else {
+            return nil
+        }
+        return decoded
+    }
+
+    nonisolated static func comparisonCacheURL(
+        baselineDigest: String,
+        candidateDigest: String,
+        in layout: ProjectWorkspaceLayout
+    ) throws -> URL {
+        let base12 = SafePath.sanitizedSlug(String(baselineDigest.prefix(12)), fallback: "base")
+        let cand12 = SafePath.sanitizedSlug(String(candidateDigest.prefix(12)), fallback: "cand")
+        return try SafePath.resolve(
+            relativePath: "\(WorkspaceFolder.evidence.rawValue)/Comparisons/\(base12)__\(cand12)/\(currentParserSlug)/comparison.json",
+            inside: layout.rootURL
+        )
     }
 
     nonisolated static func saveComparison(
         _ comparison: BuildComparisonReport,
         in layout: ProjectWorkspaceLayout
     ) throws {
-        let url = layout.url(for: .evidence).appendingPathComponent("latest-comparison.json", isDirectory: false)
+        let url = try comparisonCacheURL(
+            baselineDigest: comparison.baselineDigest,
+            candidateDigest: comparison.candidateDigest,
+            in: layout
+        )
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let data = try makeEncoder().encode(comparison)
+        let data = try makeJSONEncoder().encode(comparison)
         try data.write(to: url, options: [.atomic])
     }
 
-    nonisolated static func loadComparison(in layout: ProjectWorkspaceLayout) -> BuildComparisonReport? {
-        let url = layout.url(for: .evidence).appendingPathComponent("latest-comparison.json", isDirectory: false)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? makeDecoder().decode(BuildComparisonReport.self, from: data)
+    nonisolated static func loadComparison(
+        baselineDigest: String?,
+        candidateDigest: String?,
+        in layout: ProjectWorkspaceLayout
+    ) -> BuildComparisonReport? {
+        if let base = baselineDigest,
+           let cand = candidateDigest,
+           let url = try? comparisonCacheURL(baselineDigest: base, candidateDigest: cand, in: layout),
+           let data = try? Data(contentsOf: url),
+           let decoded = try? makeJSONDecoder().decode(BuildComparisonReport.self, from: data),
+           decoded.parserVersion == RivetAnalysisConstants.parserVersion,
+           decoded.baselineDigest == base,
+           decoded.candidateDigest == cand {
+            return decoded
+        }
+
+        let legacyURL = layout.url(for: .evidence).appendingPathComponent("latest-comparison.json", isDirectory: false)
+        guard let data = try? Data(contentsOf: legacyURL),
+              let decoded = try? makeJSONDecoder().decode(BuildComparisonReport.self, from: data),
+              decoded.parserVersion == RivetAnalysisConstants.parserVersion else {
+            return nil
+        }
+        return decoded
     }
 
     nonisolated static func savePinnedFindings(
@@ -206,160 +284,17 @@ extension WorkspaceStore {
     ) throws {
         let url = layout.url(for: .sessions).appendingPathComponent("pinned-findings.json", isDirectory: false)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let data = try makeEncoder().encode(findings)
+        let data = try makeJSONEncoder().encode(findings)
         try data.write(to: url, options: [.atomic])
     }
 
     nonisolated static func loadPinnedFindings(in layout: ProjectWorkspaceLayout) -> [PinnedFindingRecord] {
         let url = layout.url(for: .sessions).appendingPathComponent("pinned-findings.json", isDirectory: false)
         guard let data = try? Data(contentsOf: url),
-              let decoded = try? makeDecoder().decode([PinnedFindingRecord].self, from: data) else {
+              let decoded = try? makeJSONDecoder().decode([PinnedFindingRecord].self, from: data) else {
             return []
         }
         return decoded
-    }
-
-    nonisolated static func scanExportedReports(in layout: ProjectWorkspaceLayout) -> [ReproducibleReportBundle] {
-        let reportsRoot = layout.url(for: .reports)
-        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: reportsRoot.path) else {
-            return []
-        }
-        let decoder = makeDecoder()
-        var bundles: [ReproducibleReportBundle] = []
-
-        for entry in entries.sorted() {
-            guard SafePath.isSafeSingleComponent(entry), !entry.hasPrefix(".") else { continue }
-            guard let dirURL = try? SafePath.resolve(relativePath: entry, inside: reportsRoot) else { continue }
-            let mdURL = dirURL.appendingPathComponent("report.md", isDirectory: false)
-            let jsonlURL = dirURL.appendingPathComponent("evidence.jsonl", isDirectory: false)
-            let manifestURL = dirURL.appendingPathComponent("manifest.json", isDirectory: false)
-            guard let manifestData = try? Data(contentsOf: manifestURL),
-                  let manifest = try? decoder.decode(ReportManifest.self, from: manifestData),
-                  FileManager.default.fileExists(atPath: mdURL.path) else {
-                continue
-            }
-            bundles.append(
-                ReproducibleReportBundle(
-                    directoryURL: dirURL,
-                    markdownURL: mdURL,
-                    evidenceJSONLURL: jsonlURL,
-                    manifestURL: manifestURL,
-                    manifest: manifest
-                )
-            )
-        }
-        return bundles.sorted { $0.manifest.generatedAt > $1.manifest.generatedAt }
-    }
-
-    nonisolated static func scanHandoffReceipts(in layout: ProjectWorkspaceLayout) -> [VelaHandoffReceipt] {
-        let reportsRoot = layout.url(for: .reports)
-        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: reportsRoot.path) else {
-            return []
-        }
-        let decoder = makeDecoder()
-        var receipts: [VelaHandoffReceipt] = []
-
-        for entry in entries.sorted() {
-            guard SafePath.isSafeSingleComponent(entry), !entry.hasPrefix(".") else { continue }
-            guard let dirURL = try? SafePath.resolve(relativePath: entry, inside: reportsRoot) else { continue }
-            let summaryURL = dirURL.appendingPathComponent("HANDOFF-SUMMARY.json", isDirectory: false)
-            let shaURL = dirURL.appendingPathComponent("SHA256.txt", isDirectory: false)
-            guard let summaryData = try? Data(contentsOf: summaryURL),
-                  let summary = try? decoder.decode(VelaHandoffSummary.self, from: summaryData) else {
-                continue
-            }
-            guard SafePath.isSafeSingleComponent(summary.artifactFilename),
-                  let copyURL = try? SafePath.resolve(relativePath: summary.artifactFilename, inside: dirURL) else {
-                continue
-            }
-            receipts.append(
-                VelaHandoffReceipt(
-                    directoryURL: dirURL,
-                    artifactCopyURL: copyURL,
-                    summaryURL: summaryURL,
-                    sha256URL: shaURL,
-                    summary: summary,
-                    cloneOutcome: .copiedFallback
-                )
-            )
-        }
-        return receipts.sorted { $0.summary.exportedAt > $1.summary.exportedAt }
-    }
-
-    nonisolated static func scanWorkspaceFiles(layout: ProjectWorkspaceLayout) -> [ProjectFileEntry] {
-        var collected: [ProjectFileEntry] = []
-        for folder in WorkspaceFolder.allCases {
-            let folderURL = layout.url(for: folder)
-            var count = 0
-            collectEntries(
-                in: folderURL,
-                folder: folder,
-                relativePrefix: folder.rawValue,
-                workspaceRoot: layout.rootURL,
-                remaining: &count,
-                into: &collected
-            )
-        }
-        return collected
-    }
-
-    private nonisolated static func collectEntries(
-        in directory: URL,
-        folder: WorkspaceFolder,
-        relativePrefix: String,
-        workspaceRoot: URL,
-        remaining count: inout Int,
-        into results: inout [ProjectFileEntry]
-    ) {
-        guard count < maxScannedFilesPerFolder else { return }
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
-            return
-        }
-        for name in names.sorted() {
-            guard count < maxScannedFilesPerFolder else { break }
-            if name == ".DS_Store" || name == ".git" || name.hasPrefix(".staging-") {
-                continue
-            }
-            guard SafePath.isSafeSingleComponent(name) else { continue }
-            let childURL = directory.appendingPathComponent(name)
-
-            var st = stat()
-            guard childURL.path.withCString({ Darwin.lstat($0, &st) }) == 0 else { continue }
-            let fileType = st.st_mode & S_IFMT
-            if fileType == S_IFLNK {
-                guard (try? SafePath.validateInsideRoot(childURL, root: workspaceRoot)) != nil else {
-                    continue
-                }
-            }
-
-            let isDirectory = (fileType == S_IFDIR)
-            let relPath = "\(relativePrefix)/\(name)"
-            let byteSize: UInt64 = (fileType == S_IFREG && st.st_size > 0) ? UInt64(st.st_size) : 0
-            let modDate = Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec))
-
-            results.append(
-                ProjectFileEntry(
-                    folder: folder,
-                    relativePath: relPath,
-                    name: name,
-                    byteSize: byteSize,
-                    isDirectory: isDirectory,
-                    modifiedAt: modDate
-                )
-            )
-            count += 1
-
-            if isDirectory {
-                collectEntries(
-                    in: childURL,
-                    folder: folder,
-                    relativePrefix: relPath,
-                    workspaceRoot: workspaceRoot,
-                    remaining: &count,
-                    into: &results
-                )
-            }
-        }
     }
 
     nonisolated static func loadLastSelectedProjectID(in appSupportRoot: URL) -> String? {
@@ -375,14 +310,14 @@ extension WorkspaceStore {
         try? Data(projectID.utf8).write(to: url, options: [.atomic])
     }
 
-    private nonisolated static func makeEncoder() -> JSONEncoder {
+    nonisolated static func makeJSONEncoder() -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         return encoder
     }
 
-    private nonisolated static func makeDecoder() -> JSONDecoder {
+    nonisolated static func makeJSONDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return decoder

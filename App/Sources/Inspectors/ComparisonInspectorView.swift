@@ -12,6 +12,7 @@ struct ComparisonInspectorView: View {
 
     let appState: RivetAppState
 
+    @State private var selectedTab: ComparisonInspectorTab = .sizes
     @State private var selectedCategoryDetail: CategoryComparisonDetail? = nil
     @State private var inspectedCoordinate: InspectedCoordinateItem? = nil
     @State private var isRunningComparison = false
@@ -105,7 +106,7 @@ struct ComparisonInspectorView: View {
             }
         }
         .sheet(item: $inspectedCoordinate) { item in
-            EvidenceCoordinateDetailSheet(item: item) {
+            EvidenceCoordinateDetailSheet(item: item, appState: appState) {
                 store.pinFinding(title: item.title, summary: item.detail, coordinate: item.coordinate)
                 statusBanner = "Pinned '\(item.title)' to Results."
             }
@@ -190,34 +191,40 @@ struct ComparisonInspectorView: View {
             }
         }
 
-        // SizeDeltaTableCard breaking down resources, frameworks, executables, localizations, metadata
-        let rows = buildSizeDeltaRows(
-            report: report,
-            baseline: baseInventory,
-            candidate: candInventory
-        )
-        if !rows.isEmpty {
-            SizeDeltaTableCard(
-                baselineLabel: report.baselineName,
-                candidateLabel: report.candidateName,
-                rows: rows
-            ) { selectedRow in
-                if let category = ResourceCategory(rawValue: selectedRow.id) {
-                    selectedCategoryDetail = CategoryComparisonDetail(
-                        category: category,
-                        baselineName: report.baselineName,
-                        candidateName: report.candidateName,
-                        baselineDigest: report.baselineDigest,
-                        candidateDigest: report.candidateDigest,
-                        resourceDeltas: report.resourceDeltas.filter { $0.category == category },
-                        baselineEntries: baseInventory?.entries.filter { $0.category == category } ?? [],
-                        candidateEntries: candInventory?.entries.filter { $0.category == category } ?? []
-                    )
+        // Segmented comparison tabs (Sizes · ObjC & Swift APIs · Dependencies · Plist & Hardening)
+        ComparisonTabPillStrip(report: report, selectedTab: $selectedTab)
+
+        if selectedTab == .sizes {
+            let rows = buildSizeDeltaRows(
+                report: report,
+                baseline: baseInventory,
+                candidate: candInventory
+            )
+            if !rows.isEmpty {
+                ComparisonCategoryGrowthBar(rows: rows)
+
+                SizeDeltaTableCard(
+                    baselineLabel: report.baselineName,
+                    candidateLabel: report.candidateName,
+                    rows: rows
+                ) { selectedRow in
+                    if let category = ResourceCategory(rawValue: selectedRow.id) {
+                        selectedCategoryDetail = CategoryComparisonDetail(
+                            category: category,
+                            baselineName: report.baselineName,
+                            candidateName: report.candidateName,
+                            baselineDigest: report.baselineDigest,
+                            candidateDigest: report.candidateDigest,
+                            resourceDeltas: report.resourceDeltas.filter { $0.category == category },
+                            baselineEntries: baseInventory?.entries.filter { $0.category == category } ?? [],
+                            candidateEntries: candInventory?.entries.filter { $0.category == category } ?? []
+                        )
+                    }
                 }
             }
         }
 
-        ComparisonSectionsBlock(report: report) { item in
+        ComparisonSectionsBlock(report: report, tab: selectedTab) { item in
             inspectedCoordinate = item
         }
     }

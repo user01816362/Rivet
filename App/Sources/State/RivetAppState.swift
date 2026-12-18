@@ -6,10 +6,12 @@ import RivetAnalysis
 import RivetChat
 import RivetCore
 import RivetDesignSystem
+import RivetEnvironment
 import SwiftUI
 
 /// Root `@MainActor @Observable` application state unifying workspace storage, chat,
-/// all 7 live inspector domains, durable activity tasks, appearance, URL routing, and scene lifecycle.
+/// all 7 live inspector domains, durable activity tasks, live `RivetAppControlBridge`,
+/// loopback MCP context provisioning, appearance, URL routing, and scene lifecycle.
 @MainActor
 @Observable
 final class RivetAppState {
@@ -63,6 +65,54 @@ final class RivetAppState {
         } else {
             self.aiEnabled = true
         }
+
+        let bridge = LiveRivetAppControlBridge(appState: self)
+        self.chatViewModel.attachAppBridge(bridge)
+        self.activityViewModel.configureMCPContextProvider { [weak self] in
+            await MainActor.run {
+                self?.makeToolExecutionContext(taskID: "mcp-loopback-session")
+            }
+        }
+    }
+
+    // MARK: - Live App Control Bridge & Execution Context
+
+    /// Returns a cycle-free `Sendable` bridge connecting `RivetAgent` tools and MCP to live host state.
+    func makeAppControlBridge() -> LiveRivetAppControlBridge {
+        LiveRivetAppControlBridge(appState: self)
+    }
+
+    /// Builds a live host-owned `ToolExecutionContext` for the active workspace, enforcing
+    /// current `AgentMode`, `networkOptOut`, installed SDKs, durable task store, and host UI bridge.
+    func makeToolExecutionContext(
+        taskID: String,
+        mode: AgentMode? = nil
+    ) -> ToolExecutionContext? {
+        guard let layout = workspaceStore.activeLayout() else {
+            return nil
+        }
+        let resolvedMode = mode ?? chatViewModel.selectedMode
+        let networkOptOut = workspaceStore.activeProject?.networkOptOut ?? false
+        let scope = TaskAuthorizationScope(
+            taskID: taskID,
+            projectID: layout.projectID,
+            mode: resolvedMode,
+            allowNetwork: !networkOptOut && resolvedMode != .inspect
+        )
+        return ToolExecutionContext(
+            workspace: layout,
+            taskID: taskID,
+            scope: scope,
+            projectNetworkOptOut: networkOptOut,
+            installedSDKs: inspectorViewModel.installedSDKs,
+            hasLocalCompilerToolchain: false,
+            terminalManager: inspectorViewModel.terminalManager,
+            taskStore: activityViewModel.currentTaskStore(),
+            sdkManager: inspectorViewModel.sdkManager,
+            cleanupCoordinator: inspectorViewModel.cleanupCoordinator,
+            appBridge: makeAppControlBridge(),
+            activeBackend: inspectorViewModel.latestEnvPlan?.selectedBackend ?? .nativeIOSWorkspace
+        )
     }
 
     // MARK: - Launch & Project Switching
@@ -90,7 +140,7 @@ final class RivetAppState {
 
     /// Persists the current chat session, selects `project`, and re-binds all child view models.
     func selectProject(_ project: ProjectDescriptor) async {
-        chatViewModel.persistSession()
+        chatViewModel.persistSession(immediate: true)
         await workspaceStore.selectProject(project)
         inspectorViewModel.selection = nil
         await bindChildModelsToActiveWorkspace()
@@ -98,12 +148,10 @@ final class RivetAppState {
 
     /// Creates a new empty project workspace, switches to it, and refreshes App Shortcuts parameters.
     func createProject(name: String) async {
-        chatViewModel.persistSession()
+        chatViewModel.persistSession(immediate: true)
         do {
             _ = try await workspaceStore.createEmptyProject(name: name)
-            inspectorViewModel.selection = nil
-            await bindChildModelsToActiveWorkspace()
-            RivetAppShortcuts.updateAppShortcutParameters()
+            await rebindAfterProjectChange()
         } catch {
             alertItem = AppAlertItem(
                 title: "Unable to Create Project",
@@ -111,6 +159,13 @@ final class RivetAppState {
                 nextAction: "Enter a non-empty project name and try again."
             )
         }
+    }
+
+    /// Rebinds all child controllers after creating or switching a workspace via bridge actions.
+    func rebindAfterProjectChange() async {
+        inspectorViewModel.selection = nil
+        await bindChildModelsToActiveWorkspace()
+        RivetAppShortcuts.updateAppShortcutParameters()
     }
 
     /// Opens an inspector selection and initiates any required domain-specific async loading.
@@ -194,7 +249,8 @@ final class RivetAppState {
     func handleScenePhaseChange(_ phase: ScenePhase) async {
         switch phase {
         case .background, .inactive:
-            chatViewModel.persistSession()
+            chatViewModel.stopVoiceDictation()
+            chatViewModel.persistSession(immediate: true)
             await activityViewModel.interruptActiveTasksOnBackground()
         case .active:
             guard isInitialized else { return }

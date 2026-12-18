@@ -309,9 +309,19 @@ struct ProjectChatView: View {
     // MARK: - Helpers
 
     private var filteredMessages: [ChatMessage] {
+        let displayable = appState.chatViewModel.messages.filter { message in
+            if message.role == .tool { return false }
+            if message.role == .assistant,
+               message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               message.inlineCards.isEmpty,
+               !message.toolCalls.isEmpty {
+                return false
+            }
+            return true
+        }
         let query = appState.chatViewModel.threadSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return appState.chatViewModel.messages }
-        return appState.chatViewModel.messages.filter { message in
+        guard !query.isEmpty else { return displayable }
+        return displayable.filter { message in
             message.text.localizedStandardContains(query)
                 || message.inlineCards.contains {
                     $0.title.localizedStandardContains(query) || $0.summary.localizedStandardContains(query)

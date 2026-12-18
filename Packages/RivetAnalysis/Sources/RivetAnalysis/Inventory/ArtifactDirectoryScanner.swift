@@ -13,13 +13,16 @@ struct InventoryAccumulator {
     var extensionSizes: [String: (compressed: UInt64, expanded: UInt64)] = [:]
     var extensionBinaries: [String: [MachOBinaryReport]] = [:]
     var warnings: [AnalysisWarning] = []
+    var provisioningProfile: MobileProvisionSummary?
 
     mutating func accumulateExtensionSize(relativePath: String, compressed: UInt64, expanded: UInt64) {
         guard let extRoot = ArtifactInventoryParsers.appExtensionRoot(for: relativePath) else { return }
         let prev = extensionSizes[extRoot] ?? (0, 0)
+        let (nextComp, compOverflow) = prev.compressed.addingReportingOverflow(compressed)
+        let (nextExp, expOverflow) = prev.expanded.addingReportingOverflow(expanded)
         extensionSizes[extRoot] = (
-            prev.compressed.addingReportingOverflow(compressed).partialValue,
-            prev.expanded.addingReportingOverflow(expanded).partialValue
+            compOverflow ? UInt64.max : nextComp,
+            expOverflow ? UInt64.max : nextExp
         )
     }
 
@@ -64,6 +67,11 @@ struct InventoryAccumulator {
                     coordinate: EvidenceCoordinate(artifactDigest: artifactDigest, relativePath: relativePath)
                 )
             )
+        } else if fileName.lowercased().hasSuffix(".mobileprovision") {
+            if provisioningProfile == nil,
+               let parsed = try? MobileProvisionParser.parse(data: payload, relativePath: relativePath) {
+                provisioningProfile = parsed
+            }
         } else if entryKind == .machOThin || entryKind == .machOFat {
             do {
                 let report = try MachOBinaryParser.parse(
@@ -117,10 +125,15 @@ enum ArtifactDirectoryScanner {
         let rootPrefix = rootURL.lastPathComponent
 
         let rootInfoURL = rootURL.appendingPathComponent("Info.plist", isDirectory: false)
-        if FileManager.default.fileExists(atPath: rootInfoURL.path),
-           let data = try? Data(contentsOf: rootInfoURL),
+        let rootInfoRelativePath = "\(rootPrefix)/Info.plist"
+        var parsedRootInfoPlist = false
+        if let safeInfoURL = try? SafePath.validateInsideRoot(rootInfoURL, root: rootURL),
+           let infoReader = try? BoundedFileReader(url: safeInfoURL),
+           infoReader.fileSize <= UInt64(maxInMemoryMetadataBytes),
+           let data = try? infoReader.readData(offset: 0, count: Int(infoReader.fileSize)),
            let parsed = ArtifactInventoryParsers.parseBundleMetadata(from: data, rootPath: rootPrefix) {
             acc.bundleMetadata = parsed.metadata
+            parsedRootInfoPlist = true
         }
         let mainExecPath = acc.bundleMetadata?.executableName.map { "\(rootPrefix)/\($0)" }
 
@@ -167,8 +180,10 @@ enum ArtifactDirectoryScanner {
                     )
                 }
             } else if shouldReadForMetadataOrBinary(path: file.relativePath, mainExecPath: mainExecPath),
+                      !(parsedRootInfoPlist && file.relativePath == rootInfoRelativePath),
                       file.size <= UInt64(maxInMemoryMetadataBytes),
-                      let data = try? Data(contentsOf: file.fileURL) {
+                      let metaReader = try? BoundedFileReader(url: file.fileURL),
+                      let data = try? metaReader.readData(offset: 0, count: Int(metaReader.fileSize)) {
                 acc.processPayload(
                     payload: data,
                     relativePath: file.relativePath,
@@ -211,7 +226,8 @@ enum ArtifactDirectoryScanner {
             resourceBreakdown: ArtifactInventoryParsers.buildResourceBreakdown(from: inventoryEntries),
             entries: inventoryEntries.sorted { $0.relativePath < $1.relativePath },
             binaries: acc.binaries.sorted { $0.relativePath < $1.relativePath },
-            warnings: acc.warnings
+            warnings: acc.warnings,
+            provisioningProfile: acc.provisioningProfile
         )
     }
 
@@ -231,9 +247,17 @@ enum ArtifactDirectoryScanner {
     static func shouldReadForMetadataOrBinary(path: String, mainExecPath: String?) -> Bool {
         let name = (path as NSString).lastPathComponent
         let ext = (name as NSString).pathExtension.lowercased()
-        if name == "Info.plist" || name == "PrivacyInfo.xcprivacy" { return true }
+        if name == "Info.plist" || name == "PrivacyInfo.xcprivacy" || ext == "mobileprovision" { return true }
         if path.contains(".lproj/") && ext == "strings" { return true }
         if let mainExecPath, path == mainExecPath { return true }
+        if ext == "dylib" || ext == "so" || ext == "o" { return true }
+        return ext.isEmpty && (path.contains(".app/") || path.contains(".framework/") || path.contains(".appex/"))
+    }
+
+    static func isPotentialMachOPath(_ path: String, mainExecPath: String?) -> Bool {
+        if let mainExecPath, path == mainExecPath { return true }
+        let name = (path as NSString).lastPathComponent
+        let ext = (name as NSString).pathExtension.lowercased()
         if ext == "dylib" || ext == "so" || ext == "o" { return true }
         return ext.isEmpty && (path.contains(".app/") || path.contains(".framework/") || path.contains(".appex/"))
     }

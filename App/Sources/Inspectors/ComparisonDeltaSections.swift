@@ -3,40 +3,64 @@ import RivetAnalysis
 import RivetDesignSystem
 import SwiftUI
 
-/// Separate structured delta sections (ambiguous matches, architectures, dependencies, sections, symbols, entitlements).
+/// Tab-filtered structured delta sections (ambiguous matches, architectures, dependencies, sections,
+/// symbols, ObjC/Swift APIs, hardening, Info.plist drift, and entitlements).
 struct ComparisonSectionsBlock: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.locale) private var locale
 
     let report: BuildComparisonReport
+    let tab: ComparisonInspectorTab
     let onInspectCoordinate: (InspectedCoordinateItem) -> Void
 
     @State private var showAllSymbols = false
+
+    init(
+        report: BuildComparisonReport,
+        tab: ComparisonInspectorTab = .sizes,
+        onInspectCoordinate: @escaping (InspectedCoordinateItem) -> Void
+    ) {
+        self.report = report
+        self.tab = tab
+        self.onInspectCoordinate = onInspectCoordinate
+    }
 
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
         VStack(alignment: .leading, spacing: 14) {
-            ambiguousMatchesSection(palette: palette)
-            architectureChangesSection(palette: palette)
-            dependencyDeltasSection(palette: palette)
-            sectionDeltasSection(palette: palette)
-            symbolDeltasSection(palette: palette)
-            entitlementDriftSection(palette: palette)
+            switch tab {
+            case .sizes:
+                ambiguousMatchesSection(palette: palette)
+                sectionDeltasSection(palette: palette)
+                warningsSection(palette: palette)
+            case .apis:
+                ComparisonAPIDeltasSection(report: report, onInspectCoordinate: onInspectCoordinate)
+                symbolDeltasSection(palette: palette)
+            case .dependencies:
+                dependencyDeltasSection(palette: palette)
+                architectureChangesSection(palette: palette)
+            case .plistAndHardening:
+                ComparisonPlistHardeningSection(report: report, onInspectCoordinate: onInspectCoordinate)
+                entitlementDriftSection(palette: palette)
+            }
+        }
+    }
 
-            if !report.warnings.isEmpty {
-                InspectorSectionCard(title: "Comparison Warnings (\(report.warnings.count))") {
-                    ForEach(report.warnings) { warning in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: "\(warning.code) · \(warning.relativePath)")
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(palette.statusWarning)
-                                .rivetTechnicalLTR()
-                            Text(warning.message)
-                                .font(.caption)
-                                .foregroundStyle(palette.primaryText)
-                        }
+    @ViewBuilder
+    private func warningsSection(palette: RivetPalette) -> some View {
+        if !report.warnings.isEmpty {
+            InspectorSectionCard(title: "Comparison Warnings (\(report.warnings.count))") {
+                ForEach(report.warnings) { warning in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: "\(warning.code) · \(warning.relativePath)")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(palette.statusWarning)
+                            .rivetTechnicalLTR()
+                        Text(warning.message)
+                            .font(.caption)
+                            .foregroundStyle(palette.primaryText)
                     }
                 }
             }
@@ -314,23 +338,38 @@ struct ComparisonSectionsBlock: View {
                     .foregroundStyle(palette.secondaryText)
             } else {
                 ForEach(report.entitlementDrift) { drift in
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 8) {
-                            Text(verbatim: drift.entitlementKey)
-                                .font(.caption.monospaced().weight(.semibold))
-                                .foregroundStyle(palette.primaryText)
-                                .rivetTechnicalLTR()
-                            Spacer(minLength: 6)
-                            InspectorBadgePill(
-                                text: drift.changeKind.rawValue.capitalized,
-                                tint: deltaKindTint(drift.changeKind, palette: palette)
+                    Button {
+                        if let coord = drift.candidateCoordinate ?? drift.baselineCoordinate {
+                            onInspectCoordinate(
+                                InspectedCoordinateItem(
+                                    title: drift.entitlementKey,
+                                    detail: "Baseline: \(drift.baselineValue ?? "—") → Candidate: \(drift.candidateValue ?? "—")",
+                                    coordinate: coord
+                                )
                             )
                         }
-                        Text(verbatim: "Baseline: \(drift.baselineValue ?? "—") → Candidate: \(drift.candidateValue ?? "—")")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(palette.secondaryText)
-                            .rivetTechnicalLTR()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 8) {
+                                Text(verbatim: drift.entitlementKey)
+                                    .font(.caption.monospaced().weight(.semibold))
+                                    .foregroundStyle(palette.primaryText)
+                                    .rivetTechnicalLTR()
+                                Spacer(minLength: 6)
+                                InspectorBadgePill(
+                                    text: drift.changeKind.rawValue.capitalized,
+                                    tint: deltaKindTint(drift.changeKind, palette: palette)
+                                )
+                            }
+                            Text(verbatim: "Baseline: \(drift.baselineValue ?? "—") → Candidate: \(drift.candidateValue ?? "—")")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(palette.secondaryText)
+                                .rivetTechnicalLTR()
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }

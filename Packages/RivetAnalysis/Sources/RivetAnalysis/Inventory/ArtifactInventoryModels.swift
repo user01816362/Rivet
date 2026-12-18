@@ -201,6 +201,7 @@ public struct ArtifactInventory: Codable, Hashable, Sendable {
     public let entries: [InventoryFileEntry]
     public let binaries: [MachOBinaryReport]
     public let warnings: [AnalysisWarning]
+    public let provisioningProfile: MobileProvisionSummary?
 
     public init(
         artifactName: String,
@@ -217,7 +218,8 @@ public struct ArtifactInventory: Codable, Hashable, Sendable {
         resourceBreakdown: [ResourceCategorySummary],
         entries: [InventoryFileEntry],
         binaries: [MachOBinaryReport],
-        warnings: [AnalysisWarning]
+        warnings: [AnalysisWarning],
+        provisioningProfile: MobileProvisionSummary? = nil
     ) {
         self.artifactName = artifactName
         self.artifactDigest = artifactDigest
@@ -234,5 +236,33 @@ public struct ArtifactInventory: Codable, Hashable, Sendable {
         self.entries = entries
         self.binaries = binaries
         self.warnings = warnings
+        self.provisioningProfile = provisioningProfile
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case artifactName, artifactDigest, artifactKind, parserVersion
+        case compressedBytes, expandedBytes, bundle, extensions, frameworks
+        case privacyManifests, localizations, resourceBreakdown, entries, binaries
+        case warnings, provisioningProfile
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.artifactName = try c.decode(String.self, forKey: .artifactName)
+        self.artifactDigest = try c.decode(String.self, forKey: .artifactDigest)
+        self.artifactKind = try c.decode(ArtifactFileKind.self, forKey: .artifactKind)
+        self.parserVersion = try c.decode(String.self, forKey: .parserVersion)
+        self.compressedBytes = try c.decode(UInt64.self, forKey: .compressedBytes)
+        self.expandedBytes = try c.decode(UInt64.self, forKey: .expandedBytes)
+        self.bundle = try c.decodeIfPresent(BundleMetadata.self, forKey: .bundle)
+        self.extensions = try c.decode([ExtensionInventoryRecord].self, forKey: .extensions)
+        self.frameworks = try c.decode([BundleMetadata].self, forKey: .frameworks)
+        self.privacyManifests = try c.decode([PrivacyManifestSummary].self, forKey: .privacyManifests)
+        self.localizations = try c.decode([LocalizationSummary].self, forKey: .localizations)
+        self.resourceBreakdown = try c.decode([ResourceCategorySummary].self, forKey: .resourceBreakdown)
+        self.entries = try c.decode([InventoryFileEntry].self, forKey: .entries)
+        self.binaries = try c.decode([MachOBinaryReport].self, forKey: .binaries)
+        self.warnings = try c.decode([AnalysisWarning].self, forKey: .warnings)
+        self.provisioningProfile = try c.decodeIfPresent(MobileProvisionSummary.self, forKey: .provisioningProfile)
     }
 }

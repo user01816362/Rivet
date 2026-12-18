@@ -313,21 +313,41 @@ enum ArtifactInventoryParsers {
                         )
                     )
                 }
-                for (idx, cstr) in slice.metadataSummary.cstrings.enumerated() {
-                    records.append(
-                        EvidenceRecord(
-                            id: "str:\(digest.prefix(12)):\(binary.relativePath):\(arch):\(idx)",
-                            scope: .string,
-                            title: cstr,
-                            body: "__TEXT,__cstring",
-                            coordinate: EvidenceCoordinate(
-                                artifactDigest: digest,
-                                relativePath: binary.relativePath,
-                                architecture: arch,
-                                fileOffset: slice.sliceOffset
+                if !slice.extractedStrings.isEmpty {
+                    for (idx, item) in slice.extractedStrings.enumerated() {
+                        records.append(
+                            EvidenceRecord(
+                                id: "str:\(digest.prefix(12)):\(binary.relativePath):\(arch):\(idx)",
+                                scope: .string,
+                                title: item.value,
+                                body: "\(item.sectionName) [\(item.category.rawValue)]",
+                                coordinate: EvidenceCoordinate(
+                                    artifactDigest: digest,
+                                    relativePath: binary.relativePath,
+                                    architecture: arch,
+                                    fileOffset: item.fileOffset,
+                                    virtualAddress: item.virtualAddress
+                                )
                             )
                         )
-                    )
+                    }
+                } else {
+                    for (idx, cstr) in slice.metadataSummary.cstrings.enumerated() {
+                        records.append(
+                            EvidenceRecord(
+                                id: "str:\(digest.prefix(12)):\(binary.relativePath):\(arch):\(idx)",
+                                scope: .string,
+                                title: cstr,
+                                body: "__TEXT,__cstring",
+                                coordinate: EvidenceCoordinate(
+                                    artifactDigest: digest,
+                                    relativePath: binary.relativePath,
+                                    architecture: arch,
+                                    fileOffset: slice.sliceOffset
+                                )
+                            )
+                        )
+                    }
                 }
                 if let sig = slice.codeSignature {
                     for key in sig.entitlements.keys.sorted() {
