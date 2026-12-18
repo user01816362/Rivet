@@ -96,12 +96,12 @@ extension AtlasInvestigationWorkflow {
     ) -> [EvidenceCoordinate] {
         var links: [EvidenceCoordinate] = []
         var seen: Set<EvidenceCoordinate> = []
-        let candidates: [EvidenceCoordinate] =
-            comparison.resourceDeltas.prefix(5).compactMap { $0.candidateCoordinate ?? $0.baselineCoordinate }
-            + comparison.sectionDeltas.prefix(5).compactMap { $0.candidateCoordinate ?? $0.baselineCoordinate }
-            + comparison.dependencyDeltas.prefix(4).compactMap { $0.candidateCoordinate ?? $0.baselineCoordinate }
-            + comparison.symbolDeltas.prefix(4).compactMap { $0.candidateCoordinate ?? $0.baselineCoordinate }
-            + searchRecords.prefix(4).map(\.coordinate)
+        var candidates: [EvidenceCoordinate] = []
+        candidates.append(contentsOf: comparison.resourceDeltas.prefix(5).compactMap { $0.candidateCoordinate ?? $0.baselineCoordinate })
+        candidates.append(contentsOf: comparison.sectionDeltas.prefix(5).compactMap { $0.candidateCoordinate ?? $0.baselineCoordinate })
+        candidates.append(contentsOf: comparison.dependencyDeltas.prefix(4).compactMap { $0.candidateCoordinate ?? $0.baselineCoordinate })
+        candidates.append(contentsOf: comparison.symbolDeltas.prefix(4).compactMap { $0.candidateCoordinate ?? $0.baselineCoordinate })
+        candidates.append(contentsOf: searchRecords.prefix(4).map(\.coordinate))
         for coord in candidates where seen.insert(coord).inserted {
             links.append(coord)
         }
