@@ -68,7 +68,8 @@ extension DeterministicToolExecutor {
         }
         if let coordinator = context.cleanupCoordinator {
             let state = await coordinator.registry.snapshot()
-            let measurement = APFSStorageHelper.measureDirectory(at: coordinator.layout.workingRoot)
+            let workingRoot = await coordinator.layout.workingRoot
+            let measurement = APFSStorageHelper.measureDirectory(at: workingRoot)
             let note = "Working logical=\(measurement.logicalBytes) B, allocated=\(measurement.allocatedBytes) B"
             return EnvironmentLeasesSnapshot(
                 activeBackend: context.activeBackend,
