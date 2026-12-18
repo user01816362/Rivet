@@ -1,0 +1,23 @@
+# Xcode & SwiftPM (never build locally — cloud CI only)
+*.xcodeproj
+*.xcworkspace
+.build/
+.swiftpm/
+DerivedData/
+build/
+dist/
+*.ipa
+*.xcarchive
+*.dSYM
+
+# macOS clutter
+.DS_Store
+._*
+*.swp
+*~
+
+# Local secrets & user workspaces
+*.p12
+*.mobileprovision
+.env
+.env.*

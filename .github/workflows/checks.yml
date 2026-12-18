@@ -1,0 +1,71 @@
+name: Checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: rivet-checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-i18n:
+    name: Resizability, Safety & i18n Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run quality, resizability & iOS 27 macro guards
+        run: bash Scripts/check-quality.sh
+      - name: Verify EN/AR localization completeness
+        run: python3 Scripts/check-translations.py
+
+  swift-packages:
+    name: Pure-Swift 6 Package Unit Tests
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup Xcode 27
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "27.x"
+      - name: Snapshot toolchain
+        run: |
+          sw_vers
+          swift --version
+      - name: Run all Rivet Swift Testing suites
+        run: bash Scripts/test-packages.sh
+
+  ios-build-check:
+    name: iOS 27 Universal Compile Check
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup Xcode 27
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "27.x"
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Snapshot Xcode 27 environment
+        run: |
+          sw_vers
+          xcodebuild -version
+      - name: Generate Rivet.xcodeproj
+        run: xcodegen generate
+      - name: Build Rivet (generic iOS arm64, Debug, unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project Rivet.xcodeproj \
+            -scheme Rivet \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            2>&1 | tee "$RUNNER_TEMP/check-build.log"

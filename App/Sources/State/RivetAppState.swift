@@ -1,0 +1,261 @@
+import AppIntents
+import Foundation
+import Observation
+import RivetAgent
+import RivetAnalysis
+import RivetChat
+import RivetCore
+import RivetDesignSystem
+import SwiftUI
+
+/// Root `@MainActor @Observable` application state unifying workspace storage, chat,
+/// all 7 live inspector domains, durable activity tasks, appearance, URL routing, and scene lifecycle.
+@MainActor
+@Observable
+final class RivetAppState {
+    private static let appearanceDefaultsKey = "rivet.appearanceMode"
+    private static let aiEnabledDefaultsKey = "rivet.aiEnabled"
+
+    var appearanceMode: RivetAppearanceMode {
+        didSet {
+            UserDefaults.standard.set(appearanceMode.rawValue, forKey: Self.appearanceDefaultsKey)
+        }
+    }
+
+    var aiEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(aiEnabled, forKey: Self.aiEnabledDefaultsKey)
+        }
+    }
+
+    let workspaceStore: WorkspaceStore
+    let chatViewModel: ChatViewModel
+    let inspectorViewModel: InspectorViewModel
+    let activityViewModel: ActivityViewModel
+
+    var selectedSegment: WorkspaceSegment = .chat
+    var presentedSheet: AppModalSheet?
+    var alertItem: AppAlertItem?
+    var isInitialized: Bool = false
+
+    @ObservationIgnored private var isBootstrapping: Bool = false
+
+    init(
+        workspaceStore: WorkspaceStore? = nil,
+        chatViewModel: ChatViewModel? = nil,
+        inspectorViewModel: InspectorViewModel? = nil,
+        activityViewModel: ActivityViewModel? = nil
+    ) {
+        self.workspaceStore = workspaceStore ?? WorkspaceStore()
+        self.chatViewModel = chatViewModel ?? ChatViewModel()
+        self.inspectorViewModel = inspectorViewModel ?? InspectorViewModel()
+        self.activityViewModel = activityViewModel ?? ActivityViewModel()
+
+        if let rawMode = UserDefaults.standard.string(forKey: Self.appearanceDefaultsKey),
+           let savedMode = RivetAppearanceMode(rawValue: rawMode) {
+            self.appearanceMode = savedMode
+        } else {
+            self.appearanceMode = .system
+        }
+
+        if UserDefaults.standard.object(forKey: Self.aiEnabledDefaultsKey) != nil {
+            self.aiEnabled = UserDefaults.standard.bool(forKey: Self.aiEnabledDefaultsKey)
+        } else {
+            self.aiEnabled = true
+        }
+    }
+
+    // MARK: - Launch & Project Switching
+
+    /// Bootstraps or restores projects, binds child stores to the active workspace, and
+    /// reconciles crash-recoverable environment leases on launch.
+    func bootstrapOnLaunch() async {
+        guard !isInitialized, !isBootstrapping else { return }
+        isBootstrapping = true
+        defer { isBootstrapping = false }
+
+        await workspaceStore.loadOrBootstrapInitialProject()
+        await bindChildModelsToActiveWorkspace()
+        await inspectorViewModel.reconcileEnvironmentsOnLaunch()
+        isInitialized = true
+        RivetAppShortcuts.updateAppShortcutParameters()
+    }
+
+    /// Idempotent initialization guard safe to invoke from cold-launched App Intents or deep links.
+    func ensureInitialized() async {
+        if !isInitialized {
+            await bootstrapOnLaunch()
+        }
+    }
+
+    /// Persists the current chat session, selects `project`, and re-binds all child view models.
+    func selectProject(_ project: ProjectDescriptor) async {
+        chatViewModel.persistSession()
+        await workspaceStore.selectProject(project)
+        inspectorViewModel.selection = nil
+        await bindChildModelsToActiveWorkspace()
+    }
+
+    /// Creates a new empty project workspace, switches to it, and refreshes App Shortcuts parameters.
+    func createProject(name: String) async {
+        chatViewModel.persistSession()
+        do {
+            _ = try await workspaceStore.createEmptyProject(name: name)
+            inspectorViewModel.selection = nil
+            await bindChildModelsToActiveWorkspace()
+            RivetAppShortcuts.updateAppShortcutParameters()
+        } catch {
+            alertItem = AppAlertItem(
+                title: "Unable to Create Project",
+                message: error.localizedDescription,
+                nextAction: "Enter a non-empty project name and try again."
+            )
+        }
+    }
+
+    /// Opens an inspector selection and initiates any required domain-specific async loading.
+    func openInspector(_ selection: InspectorSelection) {
+        inspectorViewModel.selection = selection
+        Task {
+            switch selection {
+            case .codeEditor(let relativePath):
+                await inspectorViewModel.openSourceFile(relativePath: relativePath)
+            case .hexPatch(let relativePath):
+                await inspectorViewModel.loadHexPage(relativePath: relativePath, offset: 0)
+            case .buildAndSDK:
+                await inspectorViewModel.refreshInstalledSDKs()
+                if inspectorViewModel.lastBuildResult == nil {
+                    await inspectorViewModel.runBuildPreflight()
+                }
+            case .environment:
+                await inspectorViewModel.evaluateEnvironmentPlan()
+            case .terminal:
+                await inspectorViewModel.ensureDefaultTerminalSession()
+            case .machO(let digest):
+                if !inspectorViewModel.evidenceSearchQuery.isEmpty {
+                    await inspectorViewModel.searchEvidence(artifactDigest: digest)
+                }
+            case .comparison, .report:
+                break
+            }
+        }
+    }
+
+    // MARK: - Incoming URLs & Scene Phase Lifecycle
+
+    /// Handles both `rivet://` custom deep links and Files / Open-In-Place artifact URLs
+    /// (`.ipa`, `.ips`, `.dylib`, `.rivetreport`).
+    func handleIncomingURL(_ url: URL) async {
+        await ensureInitialized()
+
+        if url.isFileURL {
+            await handleIncomingFileURL(url)
+            return
+        }
+
+        guard url.scheme?.lowercased() == "rivet" else { return }
+        let host = url.host?.lowercased() ?? ""
+        let pathComponents = url.pathComponents.filter { $0 != "/" }
+
+        switch host {
+        case "project":
+            if let projectID = pathComponents.first,
+               let match = workspaceStore.projects.first(where: { $0.id == projectID }) {
+                await selectProject(match)
+            }
+        case "compare":
+            if let comparison = workspaceStore.latestComparison {
+                openInspector(.comparison(comparisonID: comparison.candidateDigest))
+            } else if let comparison = try? await workspaceStore.compareSelectedBuilds() {
+                openInspector(.comparison(comparisonID: comparison.candidateDigest))
+            }
+        case "evidence":
+            if let digest = pathComponents.first {
+                openInspector(.machO(artifactDigest: digest))
+            }
+        case "inspector":
+            switch pathComponents.first?.lowercased() {
+            case "build":
+                openInspector(.buildAndSDK)
+            case "environment":
+                openInspector(.environment)
+            case "terminal":
+                openInspector(.terminal)
+            default:
+                break
+            }
+        default:
+            break
+        }
+    }
+
+    /// Persists sessions and checkpoints running tasks on backgrounding; reconciles environments
+    /// and refreshes local model/task status when returning to foreground.
+    func handleScenePhaseChange(_ phase: ScenePhase) async {
+        switch phase {
+        case .background, .inactive:
+            chatViewModel.persistSession()
+            await activityViewModel.interruptActiveTasksOnBackground()
+        case .active:
+            guard isInitialized else { return }
+            chatViewModel.refreshLocalModelStatus()
+            chatViewModel.refreshAPIKeyStatuses()
+            await activityViewModel.refreshTasks()
+            await inspectorViewModel.reconcileEnvironmentsOnLaunch()
+        @unknown default:
+            break
+        }
+    }
+
+    // MARK: - Private Helpers
+
+    private func bindChildModelsToActiveWorkspace() async {
+        guard let project = workspaceStore.activeProject,
+              let layout = workspaceStore.activeLayout() else {
+            return
+        }
+        await activityViewModel.bind(to: layout)
+        await chatViewModel.loadSession(for: project.id, layout: layout)
+        await inspectorViewModel.bind(to: layout, networkOptOut: project.networkOptOut)
+    }
+
+    private func handleIncomingFileURL(_ url: URL) async {
+        let ext = url.pathExtension.lowercased()
+        if ext == "ips" {
+            let machOReports = workspaceStore.inventories.values.flatMap(\.binaries)
+            await inspectorViewModel.correlateCrashReport(ipsURL: url, machOReports: machOReports)
+            selectedSegment = .results
+            if let report = inspectorViewModel.dSYMCorrelation {
+                let matched = report.matches.filter(\.isMatched).count
+                alertItem = AppAlertItem(
+                    title: "Crash Report Correlated",
+                    message: "Matched \(matched) of \(report.matches.count) binary image UUID(s) from \(url.lastPathComponent).",
+                    nextAction: "Inspect results in the Results view."
+                )
+            }
+            return
+        }
+
+        if ext == "rivetreport" {
+            selectedSegment = .results
+            alertItem = AppAlertItem(
+                title: "Evidence Report Opened",
+                message: "Loaded report reference '\(url.lastPathComponent)'.",
+                nextAction: "Review exported reports in the Results view."
+            )
+            return
+        }
+
+        do {
+            let imported = try await workspaceStore.importUserArtifact(from: url, label: nil)
+            selectedSegment = .files
+            openInspector(.machO(artifactDigest: imported.digest))
+        } catch {
+            alertItem = AppAlertItem(
+                title: "Import Failed",
+                message: error.localizedDescription,
+                nextAction: "Verify the artifact is readable and supported."
+            )
+        }
+    }
+}

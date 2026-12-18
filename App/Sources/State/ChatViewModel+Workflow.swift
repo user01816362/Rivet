@@ -1,0 +1,277 @@
+import Foundation
+import RivetAgent
+import RivetAnalysis
+import RivetChat
+import RivetCore
+import RivetWorkbench
+
+extension ChatViewModel {
+    // MARK: - End-to-End Atlas Acceptance Workflow
+
+    /// Runs the real deterministic 5-step **Atlas Build 48 → 49** acceptance workflow:
+    /// fingerprints immutable originals, builds FTS5 index, compares compressed & expanded deltas,
+    /// checkpoints `Source/` & proposes `AtlasConfig.swift` fix, runs honest build preflight +
+    /// MathProof verification, and exports a reproducible report bundle.
+    func runAtlasAcceptanceScenario(
+        workspace: WorkspaceStore,
+        activity: ActivityViewModel,
+        inspector: InspectorViewModel
+    ) async {
+        guard let layout = workspace.activeLayout() else {
+            lastError = "No active workspace available."
+            return
+        }
+
+        let pair = resolveOriginalPair(in: workspace)
+        guard let baseOrig = pair.baseline,
+              let candOrig = pair.candidate,
+              let baseURL = workspace.originalFileURL(for: baseOrig),
+              let candURL = workspace.originalFileURL(for: candOrig) else {
+            await streamAndCommitReply(
+                markdown: "At least two owned archives (baseline and candidate) are required before comparing builds. Import both archives in **Files → Import** first.",
+                cards: []
+            )
+            return
+        }
+
+        isJobRunning = true
+        lastError = nil
+        let taskStore = activity.currentTaskStore()
+        let mode = selectedMode
+        let applyFix = (mode != .inspect)
+        let installedSDKs = inspector.installedSDKs
+        let goal = AtlasInvestigationWorkflow.defaultGoalPrompt
+
+        let job = Task<AtlasInvestigationResult, Error> {
+            try await AtlasInvestigationWorkflow().run(
+                workspace: layout,
+                baselineArchiveURL: baseURL,
+                candidateArchiveURL: candURL,
+                goalPrompt: goal,
+                mode: mode,
+                applyFixToWorkingCopy: applyFix,
+                installedSDKs: installedSDKs,
+                hasLocalCompilerToolchain: false,
+                taskStore: taskStore
+            )
+        }
+
+        activity.registerActiveJobCancellation {
+            job.cancel()
+        }
+
+        do {
+            let result = try await job.value
+            activity.registerActiveJobCancellation(nil)
+            isJobRunning = false
+
+            await workspace.recordAtlasResult(result)
+            await activity.refreshTasks()
+            await inspector.syncAfterAtlasWorkflow(result: result, layout: layout)
+
+            var cards: [ChatInlineCard] = [
+                ChatInlineCard(
+                    id: "cmp-\(result.comparison.candidateDigest.prefix(8))",
+                    kind: .sizeComparison,
+                    title: "\(result.comparison.baselineName) → \(result.comparison.candidateName)",
+                    summary: "Compressed \(signedBytes(result.comparison.sizeDelta.compressedDeltaBytes)), Expanded \(signedBytes(result.comparison.sizeDelta.expandedDeltaBytes))",
+                    evidenceID: result.comparison.candidateDigest,
+                    relativePath: result.candidateOriginal.relativePath
+                )
+            ]
+
+            if let fix = result.proposedFix {
+                cards.append(
+                    ChatInlineCard(
+                        id: "diff-\(fix.checkpoint.id.prefix(8))",
+                        kind: .diff,
+                        title: fix.relativePath,
+                        summary: "+\(fix.diff.addedLines) / -\(fix.diff.removedLines) · Checkpoint \(fix.checkpoint.id.prefix(8))",
+                        evidenceID: fix.patchedSHA256,
+                        relativePath: fix.relativePath
+                    )
+                )
+            }
+
+            cards.append(
+                ChatInlineCard(
+                    id: "report-\(result.task.id)",
+                    kind: .taskReceipt,
+                    title: "Reproducible Report Exported",
+                    summary: "report.md, evidence.jsonl, manifest.json",
+                    evidenceID: result.task.id,
+                    relativePath: result.reportDirectoryPath
+                )
+            )
+
+            recordJournalFact(
+                category: .evidenceReceipt,
+                summary: "Atlas comparison verified: compressed \(signedBytes(result.comparison.sizeDelta.compressedDeltaBytes)), expanded \(signedBytes(result.comparison.sizeDelta.expandedDeltaBytes)).",
+                evidenceIDs: [result.baselineOriginal.digest, result.candidateOriginal.digest]
+            )
+
+            await streamAndCommitReply(markdown: result.summaryMarkdown, cards: cards)
+        } catch {
+            activity.registerActiveJobCancellation(nil)
+            isJobRunning = false
+            await activity.refreshTasks()
+            if error is CancellationError {
+                return
+            }
+            lastFailedPrompt = goal
+            lastError = error.localizedDescription
+            await streamAndCommitReply(
+                markdown: "Investigation stopped with an error: \(error.localizedDescription)",
+                cards: []
+            )
+        }
+    }
+
+    // MARK: - Focused Source Fix & Verified Checkpoint Restore
+
+    /// Creates a verified APFS-first checkpoint of `Source/`, applies the focused `AtlasConfig.swift`
+    /// change (`embedDebugSymbolsBlob = false`), computes the Myers unified diff, and reports it in chat.
+    func applyProposedAtlasFix(
+        workspace: WorkspaceStore,
+        inspector: InspectorViewModel
+    ) async {
+        guard let layout = workspace.activeLayout() else {
+            lastError = "No active workspace selected."
+            return
+        }
+        let targetRel = "Source/Sources/AtlasCore/AtlasConfig.swift"
+
+        do {
+            let outcome = try await Task.detached(priority: .userInitiated) {
+                let fileURL = try SafePath.resolve(relativePath: targetRel, inside: layout.rootURL)
+                guard FileManager.default.fileExists(atPath: fileURL.path) else {
+                    throw WorkspaceStoreError.artifactNotFound(targetRel)
+                }
+                let oldText = String(decoding: try Data(contentsOf: fileURL), as: UTF8.self)
+                let newText = oldText.replacingOccurrences(
+                    of: "public static let embedDebugSymbolsBlob = true",
+                    with: "public static let embedDebugSymbolsBlob = false"
+                )
+                let store = CheckpointStore(
+                    checkpointsRootURL: layout.url(for: .changes).appendingPathComponent("Checkpoints", isDirectory: true)
+                )
+                let checkpoint = try store.createCheckpoint(
+                    projectID: layout.projectID,
+                    sourceDir: layout.url(for: .source),
+                    label: "Before AtlasConfig Fix"
+                )
+                try Data(newText.utf8).write(to: fileURL, options: [.atomic])
+                let diff = UnifiedDiffEngine.computeDiff(
+                    oldText: oldText,
+                    newText: newText,
+                    filePath: targetRel
+                )
+                let patchedSHA = try StreamingHasher.sha256Hex(ofFileAt: fileURL)
+                return (checkpoint, diff, patchedSHA)
+            }.value
+
+            await inspector.refreshCheckpoints()
+            await inspector.openSourceFile(relativePath: targetRel)
+            await workspace.refreshProjectFiles()
+
+            let card = ChatInlineCard(
+                id: "atlas-fix-\(outcome.0.id.prefix(8))",
+                kind: .diff,
+                title: targetRel,
+                summary: "+\(outcome.1.addedLines) / -\(outcome.1.removedLines) · Checkpoint \(outcome.0.id.prefix(8))",
+                evidenceID: outcome.2,
+                relativePath: targetRel
+            )
+            let markdown = """
+            ### Applied Focused Source Change
+            - **Checkpoint:** `\(outcome.0.label)` (`\(outcome.0.id.prefix(8))`, tree SHA-256 `\(outcome.0.treeSHA256.prefix(12))`)
+            - **File:** `\(targetRel)` (`+\(outcome.1.addedLines)` / `-\(outcome.1.removedLines)`)
+
+            ```diff
+            \(outcome.1.unifiedText)
+            ```
+
+            Use **Restore** at any time to revert `Source/` byte-for-byte with SHA-256 verification.
+            """
+            recordJournalFact(
+                category: .verifiedState,
+                summary: "Applied focused fix in \(targetRel) after checkpoint \(outcome.0.id.prefix(8)).",
+                evidenceIDs: [outcome.2]
+            )
+            await streamAndCommitReply(markdown: markdown, cards: [card])
+        } catch {
+            lastError = error.localizedDescription
+            await streamAndCommitReply(
+                markdown: "Unable to apply focused source fix: \(error.localizedDescription)",
+                cards: []
+            )
+        }
+    }
+
+    /// Restores the most recent verified checkpoint into `Source/` and proves byte-for-byte SHA-256 identity.
+    func restoreLastCheckpoint(
+        workspace: WorkspaceStore,
+        inspector: InspectorViewModel
+    ) async {
+        await inspector.refreshCheckpoints()
+        guard let latest = inspector.checkpoints.first else {
+            await streamAndCommitReply(
+                markdown: "No checkpoints exist in `Changes/Checkpoints/` yet. Create a checkpoint or run an investigation before restoring.",
+                cards: []
+            )
+            return
+        }
+
+        await inspector.restoreCheckpoint(latest)
+        await workspace.refreshProjectFiles()
+
+        if let receipt = inspector.lastRestoreReceipt {
+            let statusWord = receipt.isByteIdentical ? "Verified byte-identical" : "Mismatch detected"
+            let markdown = """
+            ### Checkpoint Restored
+            - **Restored Checkpoint:** `\(latest.label)` (`\(latest.id.prefix(8))`)
+            - **Verification:** \(statusWord) (`\(receipt.restoredTreeSHA256.prefix(16))`)
+            - **Safety Backup:** `\(receipt.safetyBackupCheckpointID?.prefix(8) ?? "none")`
+            """
+            let card = ChatInlineCard(
+                id: "restore-\(receipt.checkpointID.prefix(8))",
+                kind: .taskReceipt,
+                title: "Restored \(latest.label)",
+                summary: "\(statusWord) · SHA-256 \(receipt.restoredTreeSHA256.prefix(12))",
+                evidenceID: receipt.restoredTreeSHA256,
+                relativePath: "Source"
+            )
+            await streamAndCommitReply(markdown: markdown, cards: [card])
+        }
+    }
+
+    /// Retries the most recent failed/interrupted durable task step or failed prompt without duplicating verified steps.
+    func retryFailedStep(
+        workspace: WorkspaceStore,
+        activity: ActivityViewModel,
+        inspector: InspectorViewModel
+    ) async {
+        if let store = activity.currentTaskStore(),
+           let resumable = activity.tasks.first(where: { $0.status.isResumable }),
+           let plan = try? await store.resumeTask(taskID: resumable.id) {
+            await activity.refreshTasks()
+            let note = "Resuming task `\(resumable.title)` — preserved \(plan.preservedVerifiedSteps.count) verified step(s), retrying \(plan.pendingSteps.count) pending step(s)."
+            await streamAndCommitReply(markdown: note, cards: [])
+            await runAtlasAcceptanceScenario(workspace: workspace, activity: activity, inspector: inspector)
+            return
+        }
+
+        if let failedPrompt = lastFailedPrompt {
+            lastFailedPrompt = nil
+            await executePrompt(
+                failedPrompt,
+                workspace: workspace,
+                activity: activity,
+                inspector: inspector,
+                aiEnabled: false
+            )
+        } else {
+            await runAtlasAcceptanceScenario(workspace: workspace, activity: activity, inspector: inspector)
+        }
+    }
+}
