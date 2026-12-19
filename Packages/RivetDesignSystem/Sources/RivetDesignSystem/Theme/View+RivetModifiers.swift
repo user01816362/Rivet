@@ -118,7 +118,7 @@ private struct RivetSurfaceCardModifier: ViewModifier {
             }
             .overlay {
                 if contrast == .increased {
-                    shape.strokeBorder(palette.hairline, lineWidth: 1)
+                    shape.stroke(palette.hairline, lineWidth: 1)
                 }
             }
             .clipShape(shape)
@@ -144,7 +144,7 @@ private struct RivetConcentricCardModifier: ViewModifier {
             }
             .overlay {
                 if contrast == .increased {
-                    shape.strokeBorder(palette.hairline, lineWidth: 1)
+                    shape.stroke(palette.hairline, lineWidth: 1)
                 }
             }
             .clipShape(shape)
