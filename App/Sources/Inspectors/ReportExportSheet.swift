@@ -4,9 +4,9 @@ import RivetCore
 import RivetDesignSystem
 import SwiftUI
 
-/// Sheet exporting self-contained reproducible evidence reports (`report.md`, `evidence.jsonl`,
-/// `manifest.json`) and explicit Files handoff packages for Vela (`HANDOFF-SUMMARY.json` + `SHA256.txt`)
-/// with zero Vela runtime dependency and zero shared private keys.
+/// Native `List(.insetGrouped)` sheet exporting self-contained reproducible evidence reports
+/// (`report.md`, `evidence.jsonl`, `manifest.json`) and explicit Files handoff packages for Vela
+/// (`HANDOFF-SUMMARY.json` + `SHA256.txt`) with zero Vela runtime dependency and zero shared private keys.
 struct ReportExportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -38,31 +38,29 @@ struct ReportExportSheet: View {
         Group {
             if isPresentedAsSheet {
                 NavigationStack {
-                    sheetBodyContent(palette: palette)
+                    sheetListContent(palette: palette)
                         .navigationTitle("Reports & Handoff")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .topBarTrailing) {
-                                Button("Done") { dismiss() }
+                                Button(role: .close) { dismiss() }
                             }
                         }
                 }
             } else {
-                sheetBodyContent(palette: palette)
+                sheetListContent(palette: palette)
             }
         }
     }
 
     @ViewBuilder
-    private func sheetBodyContent(palette: RivetPalette) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                reproducibleReportSection(palette: palette)
-                velaFilesHandoffSection(palette: palette)
-            }
-            .padding()
+    private func sheetListContent(palette: RivetPalette) -> some View {
+        List {
+            reproducibleReportSection(palette: palette)
+            velaFilesHandoffSection(palette: palette)
         }
-        .background { palette.canvas.ignoresSafeArea() }
+        .listStyle(.insetGrouped)
+        .scrollEdgeEffectStyle(.soft, for: .all)
         .onAppear {
             if selectedArtifactDigest.isEmpty {
                 selectedArtifactDigest = store.activeProject?.activeCandidateDigest
@@ -86,19 +84,7 @@ struct ReportExportSheet: View {
 
     @ViewBuilder
     private func reproducibleReportSection(palette: RivetPalette) -> some View {
-        InspectorSectionCard(
-            title: "Reproducible Evidence Report",
-            subtitle: "report.md · evidence.jsonl · manifest.json"
-        ) {
-            InspectorBadgePill(
-                text: RivetAnalysisConstants.parserVersion,
-                tint: palette.graphiteAccent
-            )
-        } content: {
-            Text("Exports a self-contained folder recording input artifact SHA-256 digests, parser versions, warnings, omissions, and every coordinate-linked evidence record so another session can reopen it without re-parsing.")
-                .font(.caption)
-                .foregroundStyle(palette.secondaryText)
-
+        Section {
             Button {
                 Task { await generateReport() }
             } label: {
@@ -108,26 +94,32 @@ struct ReportExportSheet: View {
                         .frame(maxWidth: .infinity)
                 } else {
                     Label("Export Reproducible Report", systemImage: "doc.text.magnifyingglass")
-                        .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity)
                 }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(palette.graphiteAccent)
+            .buttonStyle(.glassProminent)
+            .tint(palette.accent)
             .disabled(isExportingReport || store.originals.isEmpty)
 
             if store.exportedReports.isEmpty {
                 Text("No exported reports saved in Reports/ yet.")
-                    .font(.caption)
-                    .foregroundStyle(palette.tertiaryText)
+                    .font(.subheadline)
+                    .foregroundStyle(palette.secondaryText)
             } else {
                 ForEach(store.exportedReports, id: \.directoryURL) { bundle in
                     reportBundleRow(bundle, palette: palette)
-                    if bundle.directoryURL != store.exportedReports.last?.directoryURL {
-                        Divider().overlay { palette.hairline }
-                    }
                 }
             }
+        } header: {
+            HStack {
+                Text("Reproducible Evidence Report")
+                Spacer(minLength: 4)
+                Text(RivetAnalysisConstants.parserVersion)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(palette.accent)
+            }
+        } footer: {
+            Text("Exports report.md, evidence.jsonl, and manifest.json recording artifact SHA-256 digests, parser versions, warnings, omissions, and coordinate-linked evidence.")
         }
     }
 
@@ -138,7 +130,7 @@ struct ReportExportSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text(verbatim: bundle.directoryURL.lastPathComponent)
-                    .font(.caption.monospaced().weight(.semibold))
+                    .font(.footnote.monospaced().weight(.semibold))
                     .foregroundStyle(palette.primaryText)
                     .rivetTechnicalLTR()
                 Spacer(minLength: 4)
@@ -165,25 +157,23 @@ struct ReportExportSheet: View {
                 HStack(spacing: 8) {
                     ShareLink(item: bundle.markdownURL) {
                         Label("report.md", systemImage: "square.and.arrow.up")
-                            .font(.caption2.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.glass)
                     .controlSize(.small)
 
                     ShareLink(item: bundle.evidenceJSONLURL) {
                         Label("evidence.jsonl", systemImage: "square.and.arrow.up")
-                            .font(.caption2.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.glass)
                     .controlSize(.small)
 
                     ShareLink(item: bundle.manifestURL) {
                         Label("manifest.json", systemImage: "square.and.arrow.up")
-                            .font(.caption2.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.glass)
                     .controlSize(.small)
                 }
+                .padding(.vertical, 2)
             }
             .scrollIndicators(.hidden)
         }
@@ -192,37 +182,17 @@ struct ReportExportSheet: View {
 
     @ViewBuilder
     private func velaFilesHandoffSection(palette: RivetPalette) -> some View {
-        InspectorSectionCard(
-            title: "Files Handoff to Vela",
-            subtitle: "Zero Vela dependency · Zero shared private keys"
-        ) {
-            InspectorBadgePill(
-                text: "Zero Private Keys",
-                tint: palette.statusVerified,
-                systemImage: "key.slash"
-            )
-        } content: {
-            Text("Rivet owns analysis, builds, and experiments independently. Package an owned artifact copy with HANDOFF-SUMMARY.json and SHA256.txt to export explicitly via Files when you choose to sign or install in Vela.")
-                .font(.caption)
-                .foregroundStyle(palette.secondaryText)
-
+        Section {
             if store.originals.isEmpty {
                 Text("Import an owned artifact in Files first to prepare a Files handoff package.")
-                    .font(.caption)
-                    .foregroundStyle(palette.tertiaryText)
+                    .font(.subheadline)
+                    .foregroundStyle(palette.secondaryText)
             } else {
-                HStack {
-                    Text("Owned Artifact")
-                        .font(.caption)
-                        .foregroundStyle(palette.secondaryText)
-                    Spacer(minLength: 8)
-                    Picker("Owned Artifact", selection: $selectedArtifactDigest) {
-                        ForEach(store.originals) { orig in
-                            Text(orig.label.map { "\($0) — \(orig.originalFilename)" } ?? orig.originalFilename)
-                                .tag(orig.digest)
-                        }
+                Picker("Owned Artifact", selection: $selectedArtifactDigest) {
+                    ForEach(store.originals) { orig in
+                        Text(orig.label.map { "\($0) — \(orig.originalFilename)" } ?? orig.originalFilename)
+                            .tag(orig.digest)
                     }
-                    .pickerStyle(.menu)
                 }
 
                 Button {
@@ -234,24 +204,21 @@ struct ReportExportSheet: View {
                             .frame(maxWidth: .infinity)
                     } else {
                         Label("Prepare Files Handoff Package", systemImage: "shippingbox.and.arrow.backward")
-                            .font(.caption.weight(.semibold))
                             .frame(maxWidth: .infinity)
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(palette.graphiteAccent)
+                .buttonStyle(.glassProminent)
+                .tint(palette.accent)
                 .disabled(isPreparingHandoff || selectedOriginal == nil)
             }
 
-            if !store.handoffReceipts.isEmpty {
-                Divider().overlay { palette.hairline }
-                ForEach(store.handoffReceipts, id: \.directoryURL) { receipt in
-                    handoffReceiptRow(receipt, palette: palette)
-                    if receipt.directoryURL != store.handoffReceipts.last?.directoryURL {
-                        Divider().overlay { palette.hairline }
-                    }
-                }
+            ForEach(store.handoffReceipts, id: \.directoryURL) { receipt in
+                handoffReceiptRow(receipt, palette: palette)
             }
+        } header: {
+            Text("Files Handoff to Vela")
+        } footer: {
+            Text("Zero Vela dependency · Zero shared private keys. Packages an owned artifact copy with HANDOFF-SUMMARY.json and SHA256.txt for explicit export via Files.")
         }
     }
 
@@ -262,18 +229,18 @@ struct ReportExportSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text(verbatim: s.artifactFilename)
-                    .font(.caption.monospaced().weight(.semibold))
+                    .font(.footnote.monospaced().weight(.semibold))
                     .foregroundStyle(palette.primaryText)
                     .rivetTechnicalLTR()
                 Spacer(minLength: 4)
                 InspectorBadgePill(
-                    text: s.containsPrivateKeys ? "Keys Present" : "Verified · No Keys",
+                    text: s.containsPrivateKeys ? "Keys Present" : "Zero Private Keys",
                     tint: s.containsPrivateKeys ? palette.statusError : palette.statusVerified
                 )
             }
 
             Text(s.summary)
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(palette.secondaryText)
 
             InspectorKeyValueRow(label: "SHA-256", value: s.copiedSHA256, isTechnicalLTR: true)
@@ -290,26 +257,24 @@ struct ReportExportSheet: View {
                 HStack(spacing: 8) {
                     ShareLink(item: receipt.artifactCopyURL) {
                         Label("Share Artifact", systemImage: "square.and.arrow.up")
-                            .font(.caption2.weight(.semibold))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(palette.graphiteAccent)
+                    .buttonStyle(.glassProminent)
+                    .tint(palette.accent)
                     .controlSize(.small)
 
                     ShareLink(item: receipt.summaryURL) {
                         Label("HANDOFF-SUMMARY.json", systemImage: "doc.text")
-                            .font(.caption2.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.glass)
                     .controlSize(.small)
 
                     ShareLink(item: receipt.sha256URL) {
                         Label("SHA256.txt", systemImage: "number")
-                            .font(.caption2.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.glass)
                     .controlSize(.small)
                 }
+                .padding(.vertical, 2)
             }
             .scrollIndicators(.hidden)
         }
@@ -321,6 +286,7 @@ struct ReportExportSheet: View {
         defer { isExportingReport = false }
         do {
             _ = try await store.exportCurrentReport()
+            appState.showToast("Exported reproducible report")
         } catch {
             exportAlert = AppAlertItem(
                 title: "Report Export Failed",
@@ -336,6 +302,7 @@ struct ReportExportSheet: View {
         defer { isPreparingHandoff = false }
         do {
             _ = try await store.createVelaHandoff(for: original)
+            appState.showToast("Prepared Files handoff package")
         } catch {
             exportAlert = AppAlertItem(
                 title: "Handoff Preparation Failed",

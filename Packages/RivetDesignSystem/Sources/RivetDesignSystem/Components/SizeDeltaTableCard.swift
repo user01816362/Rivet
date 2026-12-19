@@ -55,14 +55,14 @@ public struct SizeDeltaRow: Identifiable, Codable, Hashable, Sendable {
 }
 
 /// Compact build comparison table showing baseline vs. candidate compressed and expanded sizes,
-/// delta badges, and tappable rows that open underlying records side by side.
+/// delta badges, and tactile tappable rows that open underlying records side by side.
 public struct SizeDeltaTableCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.locale) private var locale
 
-    @ScaledMetric(relativeTo: .footnote) private var padding: CGFloat = 12
+    @ScaledMetric(relativeTo: .subheadline) private var padding: CGFloat = 14
     @ScaledMetric(relativeTo: .footnote) private var spacing: CGFloat = 8
 
     private let title: LocalizedStringResource?
@@ -99,6 +99,7 @@ public struct SizeDeltaTableCard: View {
                 if row.id != rows.last?.id {
                     Divider()
                         .overlay { palette.hairline }
+                        .padding(.leading, padding)
                 }
             }
         }
@@ -119,20 +120,19 @@ public struct SizeDeltaTableCard: View {
             }
         }
         .padding(.horizontal, padding)
-        .padding(.vertical, padding * 0.8)
-        .background { palette.elevatedSurface.opacity(0.6) }
+        .padding(.vertical, padding * 0.85)
     }
 
     @ViewBuilder
     private func headerTitle(palette: RivetPalette) -> some View {
         if let title {
             Text(title)
-                .font(.subheadline.weight(.semibold))
+                .font(.headline)
                 .foregroundStyle(palette.primaryText)
                 .accessibilityAddTraits(.isHeader)
         } else {
             Text("Size Comparison", bundle: #bundle, comment: "Default heading for a baseline vs. candidate artifact size comparison table.")
-                .font(.subheadline.weight(.semibold))
+                .font(.headline)
                 .foregroundStyle(palette.primaryText)
                 .accessibilityAddTraits(.isHeader)
         }
@@ -145,7 +145,7 @@ public struct SizeDeltaTableCard: View {
             bundle: #bundle,
             comment: "Baseline to candidate comparison header — first placeholder is baseline build label, second is candidate build label."
         )
-        .font(.caption.weight(.medium))
+        .font(.footnote.weight(.medium))
         .foregroundStyle(palette.secondaryText)
     }
 
@@ -158,7 +158,7 @@ public struct SizeDeltaTableCard: View {
                 rowContent(row, palette: palette, isInteractive: true)
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.rivetTactile)
             .accessibilityHint(
                 Text(
                     "Opens baseline and candidate records side by side.",
@@ -181,7 +181,7 @@ public struct SizeDeltaTableCard: View {
                     deltaBadge(delta: row.expandedDeltaBytes, palette: palette)
                     if isInteractive {
                         Image(systemName: "chevron.forward")
-                            .font(.caption2.weight(.semibold))
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.tertiaryText)
                             .accessibilityHidden(true)
                     }
@@ -193,7 +193,7 @@ public struct SizeDeltaTableCard: View {
                         Spacer(minLength: spacing)
                         if isInteractive {
                             Image(systemName: "chevron.forward")
-                                .font(.caption2.weight(.semibold))
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(palette.tertiaryText)
                                 .accessibilityHidden(true)
                         }
@@ -213,7 +213,7 @@ public struct SizeDeltaTableCard: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Text(row.title)
-                    .font(.footnote.weight(.semibold))
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(palette.primaryText)
                     .multilineTextAlignment(.leading)
 
@@ -272,15 +272,15 @@ public struct SizeDeltaTableCard: View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 2) {
                 label
-                    .font(.caption.weight(.medium))
+                    .font(.footnote.weight(.medium))
                     .foregroundStyle(palette.secondaryText)
                 Text(verbatim: "\(baselineValue) → \(candidateValue)")
-                    .font(.caption)
+                    .font(.footnote)
                     .monospacedDigit()
                     .foregroundStyle(palette.primaryText)
                 if let delta {
                     Text(verbatim: formattedSignedBytes(delta))
-                        .font(.caption.weight(.medium))
+                        .font(.footnote.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(deltaColor(delta, palette: palette))
                 }
@@ -288,16 +288,16 @@ public struct SizeDeltaTableCard: View {
         } else {
             HStack(spacing: spacing) {
                 label
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundStyle(palette.secondaryText)
                 Spacer(minLength: spacing)
                 Text(verbatim: "\(baselineValue) → \(candidateValue)")
-                    .font(.caption)
+                    .font(.footnote)
                     .monospacedDigit()
                     .foregroundStyle(palette.primaryText)
                 if let delta {
                     Text(verbatim: "(\(formattedSignedBytes(delta)))")
-                        .font(.caption2.weight(.medium))
+                        .font(.caption.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(deltaColor(delta, palette: palette))
                 }
@@ -309,14 +309,14 @@ public struct SizeDeltaTableCard: View {
     private func deltaBadge(delta: Int64, palette: RivetPalette) -> some View {
         let tint = deltaColor(delta, palette: palette)
         Text(verbatim: formattedSignedBytes(delta))
-            .font(.caption.weight(.semibold))
+            .font(.footnote.weight(.semibold))
             .monospacedDigit()
             .foregroundStyle(tint)
-            .padding(.horizontal, 7)
+            .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background {
                 Capsule(style: .continuous)
-                    .fill(tint.opacity(colorScheme == .dark ? 0.20 : 0.12))
+                    .fill(tint.opacity(colorScheme == .dark ? 0.22 : 0.13))
             }
     }
 

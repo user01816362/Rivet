@@ -3,9 +3,9 @@ import RivetCore
 import RivetDesignSystem
 import SwiftUI
 
-/// Sidebar and compact projects drawer providing project switching, new workspace creation,
-/// one-tap Atlas Build 48 → 49 onboarding, recent immutable `Originals/`, quick tool launchers,
-/// and Settings access.
+/// Native inset-grouped projects sheet providing project switching, new workspace creation,
+/// one-tap Atlas Build 48 → 49 loading, imported builds access, quick workbench launchers,
+/// and Settings navigation.
 struct ProjectSidebarView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -26,37 +26,49 @@ struct ProjectSidebarView: View {
         List {
             Section("Projects") {
                 ForEach(store.projects) { project in
-                    projectRow(project, isSelected: project.id == store.activeProject?.id, palette: palette)
+                    projectRow(
+                        project,
+                        isSelected: project.id == store.activeProject?.id,
+                        palette: palette
+                    )
                 }
 
-                Button {
+                actionButton("New Project…", systemImage: "folder.badge.plus", tint: .blue, palette: palette) {
                     newProjectName = ""
                     isNewProjectSheetPresented = true
-                } label: {
-                    Label("New Project…", systemImage: "folder.badge.plus")
-                        .foregroundStyle(palette.primaryText)
                 }
 
                 Button {
                     loadAtlasWorkspace()
                 } label: {
-                    HStack {
-                        Label("Load Atlas Build 48 → 49", systemImage: "shippingbox.and.arrow.backward")
-                            .foregroundStyle(palette.primaryText)
+                    HStack(spacing: 12) {
+                        iconBadge(systemImage: "shippingbox.fill", tint: .indigo)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Explore Atlas Demo")
+                                .font(.body)
+                                .foregroundStyle(palette.primaryText)
+                            Text("Sample Build 48 → 49 workspace")
+                                .font(.caption)
+                                .foregroundStyle(palette.secondaryText)
+                        }
+
+                        Spacer(minLength: 8)
+
                         if isLoadingAtlas {
-                            Spacer()
                             ProgressView()
                                 .controlSize(.small)
                         }
                     }
+                    .contentShape(.rect)
                 }
                 .disabled(isLoadingAtlas)
             }
 
             Section {
                 if store.originals.isEmpty {
-                    Text("No immutable originals imported yet.")
-                        .font(.footnote)
+                    Text("Import an IPA, archive, or binary to start inspecting builds.")
+                        .font(.subheadline)
                         .foregroundStyle(palette.secondaryText)
                 } else {
                     ForEach(store.originals) { artifact in
@@ -64,72 +76,47 @@ struct ProjectSidebarView: View {
                     }
                 }
 
-                Button {
+                actionButton("Import Artifact…", systemImage: "square.and.arrow.down", tint: .teal, palette: palette) {
                     onImportFile()
-                } label: {
-                    Label("Import Artifact…", systemImage: "square.and.arrow.down")
-                        .foregroundStyle(palette.primaryText)
                 }
             } header: {
-                HStack {
-                    Text("Originals (Immutable)")
-                    Spacer()
-                    Image(systemName: "lock.fill")
-                        .font(.caption2)
-                        .foregroundStyle(palette.tertiaryText)
-                        .accessibilityHidden(true)
-                }
+                Text("Imported Builds")
+            } footer: {
+                Text("Imported originals are stored read-only so you can always compare or restore cleanly.")
             }
 
-            Section("Workbench Tools") {
-                Button {
+            Section("Workbench") {
+                actionButton("Build Comparison", systemImage: "arrow.left.arrow.right", tint: .blue, palette: palette) {
                     openComparison()
-                } label: {
-                    Label("Build Comparison", systemImage: "arrow.left.arrow.right")
-                        .foregroundStyle(palette.primaryText)
                 }
-
-                Button {
+                actionButton("Build & SDK", systemImage: "hammer.fill", tint: .orange, palette: palette) {
                     openTool(.buildAndSDK)
-                } label: {
-                    Label("Build & SDK", systemImage: "hammer")
-                        .foregroundStyle(palette.primaryText)
                 }
-
-                Button {
+                actionButton("Environments", systemImage: "shippingbox.fill", tint: .purple, palette: palette) {
                     openTool(.environment)
-                } label: {
-                    Label("Environment & Storage", systemImage: "shippingbox")
-                        .foregroundStyle(palette.primaryText)
                 }
-
-                Button {
+                actionButton("Terminal", systemImage: "terminal.fill", tint: .green, palette: palette) {
                     openTool(.terminal)
-                } label: {
-                    Label("Terminal", systemImage: "terminal")
-                        .foregroundStyle(palette.primaryText)
                 }
             }
 
             Section {
-                Button {
+                actionButton("Settings", systemImage: "gearshape.fill", tint: .gray, palette: palette) {
                     onDismiss?()
-                    appState.presentedSheet = .settings
-                } label: {
-                    Label("Settings", systemImage: "gearshape")
-                        .foregroundStyle(palette.primaryText)
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(300))
+                        appState.presentedSheet = .settings
+                    }
                 }
             }
         }
-        .listStyle(.sidebar)
-        .navigationTitle("Rivet")
+        .listStyle(.insetGrouped)
+        .navigationTitle("Projects")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let onDismiss {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") {
-                        onDismiss()
-                    }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { onDismiss() }
                 }
             }
         }
@@ -138,7 +125,43 @@ struct ProjectSidebarView: View {
         }
     }
 
-    // MARK: - Rows
+    // MARK: - Rows & Icon Badges
+
+    @ViewBuilder
+    private func iconBadge(systemImage: String, tint: Color) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(tint.opacity(colorScheme == .dark ? 0.24 : 0.14))
+
+            Image(systemName: systemImage)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(tint)
+        }
+        .frame(width: 28, height: 28)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func actionButton(
+        _ title: String,
+        systemImage: String,
+        tint: Color,
+        palette: RivetPalette,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                iconBadge(systemImage: systemImage, tint: tint)
+
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(palette.primaryText)
+
+                Spacer(minLength: 4)
+            }
+            .contentShape(.rect)
+        }
+    }
 
     @ViewBuilder
     private func projectRow(
@@ -152,41 +175,42 @@ struct ProjectSidebarView: View {
                 onDismiss?()
             }
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: isSelected ? "folder.fill" : "folder")
-                    .foregroundStyle(isSelected ? palette.graphiteAccent : palette.secondaryText)
-                    .accessibilityHidden(true)
+            HStack(spacing: 12) {
+                iconBadge(
+                    systemImage: isSelected ? "folder.fill" : "folder",
+                    tint: isSelected ? palette.accent : .secondary
+                )
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(project.name)
-                        .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                        .font(.body.weight(isSelected ? .semibold : .regular))
                         .foregroundStyle(palette.primaryText)
                         .lineLimit(1)
 
                     HStack(spacing: 6) {
                         if project.networkOptOut {
-                            Text("Offline")
-                                .font(.caption2.weight(.medium))
+                            Label("Offline", systemImage: "lock.fill")
+                                .font(.caption)
                                 .foregroundStyle(palette.secondaryText)
                         }
+
                         Text(project.updatedAt, style: .relative)
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(palette.tertiaryText)
                     }
                 }
 
-                Spacer(minLength: 4)
+                Spacer(minLength: 8)
 
                 if isSelected {
                     Image(systemName: "checkmark")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.graphiteAccent)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.accent)
                         .accessibilityHidden(true)
                 }
             }
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -200,40 +224,44 @@ struct ProjectSidebarView: View {
         Button {
             openTool(.machO(artifactDigest: artifact.digest))
         } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(artifact.originalFilename)
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(palette.primaryText)
-                        .lineLimit(1)
-                    if let label = artifact.label, !label.isEmpty {
-                        Text(label)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(palette.secondaryText)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background {
-                                Capsule(style: .continuous)
-                                    .fill(palette.elevatedSurface)
-                            }
-                    }
-                }
+            HStack(spacing: 12) {
+                iconBadge(systemImage: "doc.zipper", tint: palette.accent)
 
-                HStack(spacing: 8) {
-                    Text(verbatim: String(artifact.digest.prefix(12)))
-                        .font(.caption2)
-                        .foregroundStyle(palette.secondaryText)
-                        .rivetTechnicalLTR()
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(artifact.originalFilename)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.primaryText)
+                            .lineLimit(1)
+
+                        if let label = artifact.label, !label.isEmpty {
+                            Text(label)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background {
+                                    Capsule(style: .continuous)
+                                        .fill(palette.accentSubtleFill)
+                                }
+                        }
+                    }
 
                     Text(verbatim: sizeText)
-                        .font(.caption2)
+                        .font(.caption)
                         .monospacedDigit()
-                        .foregroundStyle(palette.tertiaryText)
+                        .foregroundStyle(palette.secondaryText)
                 }
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "chevron.forward")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.tertiaryText)
+                    .accessibilityHidden(true)
             }
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
     }
 
     // MARK: - New Project Sheet
@@ -248,16 +276,14 @@ struct ProjectSidebarView: View {
                 } header: {
                     Text("Workspace Name")
                 } footer: {
-                    Text("Creates the canonical 8-folder workspace (Originals, Source, Evidence, Environments, Changes, Builds, Reports, Sessions) inside Documents/RivetProjects.")
+                    Text("Organizes imported builds, source edits, checkpoints, and reports in a private on-device workspace.")
                 }
             }
             .navigationTitle("New Project")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        isNewProjectSheetPresented = false
-                    }
+                    Button("Cancel") { isNewProjectSheetPresented = false }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Create") {
@@ -265,6 +291,7 @@ struct ProjectSidebarView: View {
                         isNewProjectSheetPresented = false
                         Task {
                             await appState.createProject(name: candidateName)
+                            appState.showToast("Created \(candidateName)", systemImage: "folder.badge.plus")
                             onDismiss?()
                         }
                     }
@@ -273,7 +300,7 @@ struct ProjectSidebarView: View {
             }
         }
         .presentationDetents([.medium])
-        .tint(palette.graphiteAccent)
+        .tint(palette.accent)
     }
 
     // MARK: - Actions
@@ -297,7 +324,7 @@ struct ProjectSidebarView: View {
                 appState.alertItem = AppAlertItem(
                     title: "Comparison Unavailable",
                     message: error.localizedDescription,
-                    nextAction: "Import at least two builds into Originals/ first."
+                    nextAction: "Import at least two builds into this project first."
                 )
             }
         }
@@ -311,23 +338,29 @@ struct ProjectSidebarView: View {
             if let existingAtlas = store.projects.first(where: { $0.id == "atlas" }) {
                 await appState.selectProject(existingAtlas)
                 appState.selectedSegment = .chat
+                appState.showToast("Switched to Atlas Demo", systemImage: "shippingbox.fill")
                 onDismiss?()
                 return
             }
             let rootURL = store.projectsRootURL
+            let unpackedRoot = store.unpackedBinariesRootURL
             do {
                 let descriptor = try await Task.detached(priority: .userInitiated) {
-                    try WorkspaceStore.bootstrapAtlasWorkspace(in: rootURL)
+                    try WorkspaceStore.bootstrapAtlasWorkspace(
+                        in: rootURL,
+                        unpackedRoot: unpackedRoot
+                    )
                 }.value
                 store.upsertProjectInList(descriptor)
                 await appState.selectProject(descriptor)
                 appState.selectedSegment = .chat
+                appState.showToast("Atlas Build 48 → 49 Ready", systemImage: "checkmark.seal.fill")
                 onDismiss?()
             } catch {
                 appState.alertItem = AppAlertItem(
                     title: "Unable to Load Atlas",
                     message: error.localizedDescription,
-                    nextAction: "Verify Documents/RivetProjects is writable and retry."
+                    nextAction: "Verify local storage is writable and try again."
                 )
             }
         }

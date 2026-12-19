@@ -2,10 +2,11 @@ import Foundation
 import RivetChat
 import SwiftUI
 
-/// Renders a fenced Markdown code block with off-main-thread cancellable syntax highlighting,
-/// instant verbatim plain-text fallback, Copy Code, Wrap, Expand/Collapse, and strict LTR isolation.
+/// Renders a fenced Markdown code block inside a flat borderless input well with off-main-thread
+/// cancellable syntax highlighting, native Liquid Glass action controls, and strict LTR isolation.
 public struct CodeBlockCardView: View {
     private static let collapsedLineLimit = 14
+    private static let wellCornerRadius: CGFloat = 12
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -14,7 +15,7 @@ public struct CodeBlockCardView: View {
     @ScaledMetric(relativeTo: .footnote) private var headerVerticalPadding: CGFloat = 8
     @ScaledMetric(relativeTo: .footnote) private var headerHorizontalPadding: CGFloat = 12
     @ScaledMetric(relativeTo: .body) private var codePadding: CGFloat = 12
-    @ScaledMetric(relativeTo: .footnote) private var controlSpacing: CGFloat = 8
+    @ScaledMetric(relativeTo: .footnote) private var controlSpacing: CGFloat = 6
 
     @State private var highlightResult: SyntaxHighlightResult? = nil
     @State private var isWrapped = false
@@ -72,12 +73,10 @@ public struct CodeBlockCardView: View {
     public var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
         let displayedText = buildDisplayedAttributedCode(palette: palette)
+        let shape = RoundedRectangle(cornerRadius: Self.wellCornerRadius, style: .continuous)
 
         VStack(alignment: .leading, spacing: 0) {
             headerBar(palette: palette)
-
-            Divider()
-                .overlay { palette.hairline }
 
             codeBody(attributedCode: displayedText, palette: palette)
 
@@ -88,14 +87,14 @@ public struct CodeBlockCardView: View {
             }
         }
         .background {
-            RoundedRectangle(cornerRadius: RivetMetrics.cardCornerRadius, style: .continuous)
-                .fill(palette.codeSurface)
+            shape.fill(palette.inputWell)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: RivetMetrics.cardCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: contrast == .increased ? 1.25 : 0.75)
+            if contrast == .increased {
+                shape.strokeBorder(palette.hairline, lineWidth: 1)
+            }
         }
-        .clipShape(.rect(cornerRadius: RivetMetrics.cardCornerRadius, style: .continuous))
+        .clipShape(shape)
         .task(id: taskKey) {
             await refreshHighlight()
         }
@@ -120,10 +119,8 @@ public struct CodeBlockCardView: View {
             }
         }
         .padding(.horizontal, headerHorizontalPadding)
-        .padding(.vertical, headerVerticalPadding)
-        .background {
-            palette.elevatedSurface.opacity(0.6)
-        }
+        .padding(.top, headerVerticalPadding)
+        .padding(.bottom, headerVerticalPadding * 0.5)
     }
 
     @ViewBuilder
@@ -154,7 +151,7 @@ public struct CodeBlockCardView: View {
             HStack(spacing: controlSpacing) {
                 controlButtons(palette: palette)
             }
-            VStack(alignment: .leading, spacing: controlSpacing / 2) {
+            VStack(alignment: .leading, spacing: controlSpacing) {
                 controlButtons(palette: palette)
             }
         }
@@ -175,9 +172,9 @@ public struct CodeBlockCardView: View {
                 Image(systemName: isWrapped ? "arrow.left.and.right.text.vertical" : "text.alignleft")
             }
             .font(.caption.weight(.medium))
-            .foregroundStyle(palette.secondaryText)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glass)
+        .controlSize(.mini)
 
         if canCollapse {
             Button {
@@ -193,9 +190,9 @@ public struct CodeBlockCardView: View {
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                 }
                 .font(.caption.weight(.medium))
-                .foregroundStyle(palette.secondaryText)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.glass)
+            .controlSize(.mini)
         }
 
         Button {
@@ -213,7 +210,8 @@ public struct CodeBlockCardView: View {
             .font(.caption.weight(.medium))
             .foregroundStyle(didCopy ? palette.statusVerified : palette.primaryText)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glass)
+        .controlSize(.mini)
     }
 
     @ViewBuilder
@@ -224,7 +222,9 @@ public struct CodeBlockCardView: View {
                 .foregroundStyle(palette.primaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(codePadding)
+                .padding(.horizontal, codePadding)
+                .padding(.bottom, codePadding)
+                .padding(.top, 4)
                 .rivetTechnicalLTR()
                 .textSelection(.enabled)
         } else {
@@ -233,7 +233,9 @@ public struct CodeBlockCardView: View {
                     .font(.footnote)
                     .foregroundStyle(palette.primaryText)
                     .fixedSize(horizontal: true, vertical: false)
-                    .padding(codePadding)
+                    .padding(.horizontal, codePadding)
+                    .padding(.bottom, codePadding)
+                    .padding(.top, 4)
                     .textSelection(.enabled)
             }
             .scrollIndicators(.automatic)
@@ -260,13 +262,13 @@ public struct CodeBlockCardView: View {
                 Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                     .accessibilityHidden(true)
             }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(palette.secondaryText)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(palette.accent)
             .padding(.horizontal, headerHorizontalPadding)
             .padding(.vertical, headerVerticalPadding)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.rivetTactile)
     }
 
     private func refreshHighlight() async {

@@ -15,11 +15,11 @@ struct PendingApprovalSheet: View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 10) {
+            Form {
+                Section {
+                    HStack(spacing: 12) {
                         Image(systemName: "hand.raised.fill")
-                            .font(.title3)
+                            .font(.title2)
                             .foregroundStyle(palette.statusWaiting)
                             .accessibilityHidden(true)
 
@@ -27,65 +27,77 @@ struct PendingApprovalSheet: View {
                             Text("Host Policy Approval Required")
                                 .font(.headline)
                                 .foregroundStyle(palette.primaryText)
-                            Text("Mode: \(prompt.mode.displayName)")
-                                .font(.caption)
+                            Text("Review the requested scope before proceeding.")
+                                .font(.footnote)
                                 .foregroundStyle(palette.secondaryText)
                         }
                     }
+                    .padding(.vertical, 2)
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Requested Tool")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.secondaryText)
+                    LabeledContent("Agent Mode", value: prompt.mode.displayName)
+                }
+
+                Section {
+                    LabeledContent("Requested Tool") {
                         Text(verbatim: prompt.toolName)
                             .font(.footnote.weight(.medium))
                             .foregroundStyle(palette.primaryText)
                             .rivetTechnicalLTR()
+                    }
 
+                    VStack(alignment: .leading, spacing: 4) {
                         Text("Proposed Action")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.secondaryText)
-                            .padding(.top, 4)
                         Text(verbatim: prompt.expandedAction)
                             .font(.footnote)
                             .foregroundStyle(palette.primaryText)
                             .rivetTechnicalLTR()
+                    }
+                    .padding(.vertical, 2)
 
+                    VStack(alignment: .leading, spacing: 4) {
                         Text("Why Approval Is Needed")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.secondaryText)
-                            .padding(.top, 4)
                         Text(prompt.reason)
                             .font(.footnote)
                             .foregroundStyle(palette.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
-
+                    .padding(.vertical, 2)
+                } header: {
+                    Text("Action Details")
+                } footer: {
                     Text("Permissions are enforced deterministically by Rivet outside any AI model. Denying leaves your workspace untouched.")
-                        .font(.caption)
-                        .foregroundStyle(palette.tertiaryText)
-
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 10) {
-                            approvalButtons(palette: palette)
-                        }
-                        VStack(alignment: .leading, spacing: 8) {
-                            approvalButtons(palette: palette)
-                        }
-                    }
                 }
-                .padding(16)
             }
-            .background { palette.canvas }
+            .formStyle(.grouped)
             .navigationTitle("Approve Action")
             .navigationBarTitleDisplayMode(.inline)
             .interactiveDismissDisabled(true)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .close) {
+                        activity.denyPendingAction()
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        approvalButtons(palette: palette)
+                    }
+                    VStack(spacing: 10) {
+                        approvalButtons(palette: palette)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
         }
         .presentationDetents([.medium, .large])
-        .tint(palette.graphiteAccent)
+        .tint(palette.accent)
     }
 
     @ViewBuilder
@@ -93,10 +105,11 @@ struct PendingApprovalSheet: View {
         Button(role: .destructive) {
             activity.denyPendingAction()
         } label: {
-            Label("Deny", systemImage: "xmark")
+            Label("Deny & Stop", systemImage: "xmark")
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.glass)
+        .controlSize(.large)
 
         Button {
             activity.approvePendingAction()
@@ -104,7 +117,8 @@ struct PendingApprovalSheet: View {
             Label("Approve Action", systemImage: "checkmark")
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
-        .tint(palette.graphiteAccent)
+        .buttonStyle(.glassProminent)
+        .tint(palette.accent)
+        .controlSize(.large)
     }
 }

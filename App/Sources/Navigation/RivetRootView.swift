@@ -4,20 +4,46 @@ import RivetDesignSystem
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Unified tab destinations for Rivet's adaptive iOS 27 Liquid Glass `TabView`.
+/// Compact scenes show the 3 primary tabs; sidebar scenes also reveal the Workbench section.
+enum RootNavigationTab: String, Hashable, Sendable {
+    case chat
+    case files
+    case results
+    case buildAndSDK
+    case environments
+    case terminal
+
+    init(segment: WorkspaceSegment) {
+        switch segment {
+        case .chat: self = .chat
+        case .files: self = .files
+        case .results: self = .results
+        }
+    }
+
+    var workspaceSegment: WorkspaceSegment? {
+        switch self {
+        case .chat: return .chat
+        case .files: return .files
+        case .results: return .results
+        case .buildAndSDK, .environments, .terminal: return nil
+        }
+    }
+}
+
 /// Adaptive root view for Rivet on iPhone, iPad, and foldable/resizable scenes.
-/// Uses `horizontalSizeClass` exclusively (never `userInterfaceIdiom`) to switch between
-/// compact single-stack navigation and a 3-pane `NavigationSplitView`.
+/// Uses a single unified iOS 27 `TabView` with `.sidebarAdaptable` so resizing or folding
+/// never tears down navigation or workspace state.
 struct RivetRootView: View {
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     let appState: RivetAppState
 
-    @State private var compactPath: [InspectorSelection] = []
+    @Namespace private var zoomNamespace
+    @State private var selectedTab: RootNavigationTab = .chat
     @State private var isProjectsSheetPresented = false
-    @State private var isFileImporterPresented = false
-    @State private var splitVisibility: NavigationSplitViewVisibility = .all
 
     init(appState: RivetAppState) {
         self.appState = appState
@@ -28,31 +54,93 @@ struct RivetRootView: View {
         @Bindable var bindableActivity = appState.activityViewModel
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
-        Group {
-            if horizontalSizeClass == .compact {
-                compactLayout(palette: palette)
-            } else {
-                regularLayout(palette: palette)
+        TabView(selection: $selectedTab) {
+            Tab("Chat", systemImage: "bubble.left.and.text.bubble.right", value: RootNavigationTab.chat) {
+                workspaceTabStack(for: .chat) { ProjectChatView(appState: appState) }
+            }
+
+            Tab("Files", systemImage: "folder", value: RootNavigationTab.files) {
+                workspaceTabStack(for: .files) {
+                    ProjectFilesView(appState: appState) { appState.isFileImporterPresented = true }
+                }
+            }
+
+            Tab("Results", systemImage: "checkmark.seal", value: RootNavigationTab.results) {
+                workspaceTabStack(for: .results) { ProjectResultsView(appState: appState) }
+            }
+
+            TabSection("Workbench") {
+                Tab("Build & SDK", systemImage: "hammer", value: RootNavigationTab.buildAndSDK) {
+                    workbenchTabStack(for: .buildAndSDK) {
+                        BuildAndSDKInspectorView(appState: appState)
+                    } onAppearTask: {
+                        await appState.inspectorViewModel.refreshInstalledSDKs()
+                        if appState.inspectorViewModel.lastBuildResult == nil {
+                            await appState.inspectorViewModel.runBuildPreflight()
+                        }
+                    }
+                }
+
+                Tab("Environments", systemImage: "shippingbox", value: RootNavigationTab.environments) {
+                    workbenchTabStack(for: .environments) {
+                        EnvironmentInspectorView(appState: appState)
+                    } onAppearTask: {
+                        await appState.inspectorViewModel.evaluateEnvironmentPlan()
+                    }
+                }
+
+                Tab("Terminal", systemImage: "terminal", value: RootNavigationTab.terminal) {
+                    workbenchTabStack(for: .terminal) {
+                        TerminalInspectorView(appState: appState)
+                    } onAppearTask: {
+                        await appState.inspectorViewModel.ensureDefaultTerminalSession()
+                    }
+                }
+            }
+            .defaultVisibility(.hidden, for: .tabBar)
+        }
+        .tabViewStyle(.sidebarAdaptable)
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabViewBottomAccessory(isEnabled: appState.activityViewModel.activeRunningCount > 0) {
+            ActivityMiniAccessoryView(
+                activeCount: appState.activityViewModel.activeRunningCount,
+                status: appState.activityViewModel.overallStatus,
+                summary: activeTaskSummary
+            ) {
+                appState.presentedSheet = .activityCenter
             }
         }
-        .tint(palette.graphiteAccent)
-        .sheet(item: $bindableState.presentedSheet) { sheet in
-            modalSheetContent(for: sheet)
+        .tint(palette.accent)
+        .rivetToastOverlay(appState.toastMessage, edge: .top) { appState.dismissToast() }
+        .fullScreenCover(isPresented: onboardingPresentedBinding) { OnboardingView(appState: appState) }
+        .sheet(isPresented: $isProjectsSheetPresented) {
+            NavigationStack {
+                ProjectSidebarView(
+                    appState: appState,
+                    onDismiss: { isProjectsSheetPresented = false },
+                    onImportFile: {
+                        isProjectsSheetPresented = false
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(300))
+                            appState.isFileImporterPresented = true
+                        }
+                    }
+                )
+            }
         }
+        .sheet(item: $bindableState.presentedSheet) { sheet in modalSheetContent(for: sheet) }
         .sheet(item: $bindableActivity.pendingApproval) { prompt in
             PendingApprovalSheet(prompt: prompt, activity: appState.activityViewModel)
+                .presentationDetents([.medium, .large])
         }
         .fileImporter(
-            isPresented: $isFileImporterPresented,
+            isPresented: $bindableState.isFileImporterPresented,
             allowedContentTypes: Self.importableContentTypes,
             allowsMultipleSelection: true
         ) { result in
             handleFileImportResult(result)
         }
-        .alert(
-            appState.alertItem?.title ?? "Notice",
-            item: $bindableState.alertItem
-        ) { _ in
+        .alert(appState.alertItem?.title ?? "Notice", item: $bindableState.alertItem) { _ in
             Button("OK", role: .cancel) {}
         } message: { item in
             if let nextAction = item.nextAction, !nextAction.isEmpty {
@@ -61,165 +149,132 @@ struct RivetRootView: View {
                 Text(item.message)
             }
         }
-        .onChange(of: appState.inspectorViewModel.selection) { _, newSelection in
-            syncCompactPath(for: newSelection)
+        .onAppear {
+            let initialTab = RootNavigationTab(segment: appState.selectedSegment)
+            if selectedTab != initialTab { selectedTab = initialTab }
         }
-        .onChange(of: horizontalSizeClass) { _, newSizeClass in
-            if newSizeClass == .compact {
-                if let selection = appState.inspectorViewModel.selection {
-                    compactPath = [selection]
-                }
-            } else {
-                compactPath = []
-            }
+        .onChange(of: appState.selectedSegment) { _, newSegment in
+            let mapped = RootNavigationTab(segment: newSegment)
+            if selectedTab != mapped { selectedTab = mapped }
         }
-    }
-
-    // MARK: - Compact Layout (iPhone & Narrow Split Scenes)
-
-    @ViewBuilder
-    private func compactLayout(palette: RivetPalette) -> some View {
-        NavigationStack(path: $compactPath) {
-            WorkspaceShellView(
-                appState: appState,
-                onImportFile: { isFileImporterPresented = true }
-            )
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        isProjectsSheetPresented = true
-                    } label: {
-                        Label("Projects", systemImage: "sidebar.leading")
-                            .foregroundStyle(palette.primaryText)
-                    }
-                    .accessibilityLabel("Projects")
-                }
-                .visibilityPriority(.high)
-
-                ToolbarItem(placement: .principal) {
-                    WorkspaceBreadcrumbHeader(appState: appState)
-                }
-
-                ToolbarItem(placement: .topBarPinnedTrailing) {
-                    ActivityStatusPill(
-                        activeCount: appState.activityViewModel.activeRunningCount,
-                        status: appState.activityViewModel.overallStatus
-                    ) {
-                        appState.presentedSheet = .activityCenter
-                    }
-                }
-
-                ToolbarOverflowMenu {
-                    overflowMenuButtons
-                }
-            }
-            .navigationDestination(for: InspectorSelection.self) { selection in
-                InspectorDetailRouter(appState: appState, selection: selection)
-            }
-        }
-        .onChange(of: compactPath) { _, newPath in
-            if newPath.isEmpty && horizontalSizeClass == .compact {
+        .onChange(of: selectedTab) { _, newTab in
+            if let segment = newTab.workspaceSegment, appState.selectedSegment != segment {
+                appState.selectedSegment = segment
                 if appState.inspectorViewModel.selection != nil {
                     appState.inspectorViewModel.selection = nil
                 }
-            } else if let last = newPath.last, appState.inspectorViewModel.selection != last {
-                appState.inspectorViewModel.selection = last
             }
         }
-        .sheet(isPresented: $isProjectsSheetPresented) {
-            NavigationStack {
-                ProjectSidebarView(
-                    appState: appState,
-                    onDismiss: { isProjectsSheetPresented = false },
-                    onImportFile: {
-                        isProjectsSheetPresented = false
-                        isFileImporterPresented = true
-                    }
-                )
+        .onChange(of: appState.hasCompletedOnboarding) { _, completed in
+            if !completed && appState.presentedSheet != nil {
+                appState.presentedSheet = nil
             }
         }
     }
 
-    // MARK: - Regular Layout (iPad & Unfolded Scenes)
+    // MARK: - Tab Navigation Stacks
 
     @ViewBuilder
-    private func regularLayout(palette: RivetPalette) -> some View {
-        NavigationSplitView(columnVisibility: $splitVisibility) {
-            ProjectSidebarView(
-                appState: appState,
-                onDismiss: nil,
-                onImportFile: { isFileImporterPresented = true }
-            )
-        } content: {
-            WorkspaceShellView(
-                appState: appState,
-                onImportFile: { isFileImporterPresented = true }
-            )
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    WorkspaceBreadcrumbHeader(appState: appState)
-                }
+    private func workspaceTabStack<Content: View>(
+        for tab: RootNavigationTab,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        NavigationStack {
+            content()
+                .navigationTitle(projectTitle)
+                .navigationSubtitle(buildDeltaSubtitle)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            isProjectsSheetPresented = true
+                        } label: {
+                            Label("Projects", systemImage: "folder.badge.gearshape")
+                        }
+                    }
+                    .visibilityPriority(.high)
 
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        triggerBuildComparison()
-                    } label: {
-                        Label("Compare Builds", systemImage: "arrow.left.arrow.right")
-                            .foregroundStyle(palette.primaryText)
+                    if shouldShowActivityPill {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            ActivityStatusPill(
+                                activeCount: appState.activityViewModel.activeRunningCount,
+                                status: appState.activityViewModel.overallStatus
+                            ) {
+                                appState.presentedSheet = .activityCenter
+                            }
+                        }
+                        .visibilityPriority(.high)
+
+                        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                    }
+
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            appState.presentedSheet = .settings
+                        } label: {
+                            Label("Settings", systemImage: "gearshape")
+                        }
+                        .matchedTransitionSource(id: settingsTransitionID(for: tab), in: zoomNamespace)
+                    }
+                    .visibilityPriority(.high)
+
+                    ToolbarOverflowMenu {
+                        overflowMenuButtons
                     }
                 }
-                .visibilityPriority(.high)
-
-                ToolbarItem(placement: .topBarPinnedTrailing) {
-                    ActivityStatusPill(
-                        activeCount: appState.activityViewModel.activeRunningCount,
-                        status: appState.activityViewModel.overallStatus
-                    ) {
-                        appState.presentedSheet = .activityCenter
-                    }
+                .navigationDestination(item: inspectorBinding(for: tab)) { selection in
+                    InspectorDetailRouter(appState: appState, selection: selection)
                 }
-
-                ToolbarOverflowMenu {
-                    overflowMenuButtons
-                }
-            }
-        } detail: {
-            NavigationStack {
-                InspectorDetailRouter(
-                    appState: appState,
-                    selection: appState.inspectorViewModel.selection
-                )
-            }
         }
     }
 
-    // MARK: - Shared Chrome & Modals
+    @ViewBuilder
+    private func workbenchTabStack<Content: View>(
+        for tab: RootNavigationTab,
+        @ViewBuilder content: () -> Content,
+        onAppearTask: @escaping @MainActor @Sendable () async -> Void
+    ) -> some View {
+        NavigationStack {
+            content()
+                .navigationDestination(item: inspectorBinding(for: tab)) { selection in
+                    InspectorDetailRouter(appState: appState, selection: selection)
+                }
+                .task { await onAppearTask() }
+        }
+    }
+
+    // MARK: - Shared Toolbar & Sheets
 
     @ViewBuilder
     private var overflowMenuButtons: some View {
-        Button {
-            isFileImporterPresented = true
-        } label: {
-            Label("Import File…", systemImage: "square.and.arrow.down")
+        Button { appState.isFileImporterPresented = true } label: {
+            Label("Import Artifact…", systemImage: "square.and.arrow.down")
         }
-
-        Button {
-            triggerBuildComparison()
-        } label: {
+        Button { triggerBuildComparison() } label: {
             Label("Compare Builds", systemImage: "arrow.left.arrow.right")
         }
-
-        Button {
-            appState.presentedSheet = .reportExport
-        } label: {
+        Button { appState.presentedSheet = .reportExport } label: {
             Label("Export Report", systemImage: "doc.text.magnifyingglass")
         }
 
-        Button {
-            appState.presentedSheet = .settings
-        } label: {
+        Divider()
+
+        Button { appState.openInspector(.buildAndSDK) } label: {
+            Label("Build & SDK", systemImage: "hammer")
+        }
+        Button { appState.openInspector(.environment) } label: {
+            Label("Environments", systemImage: "shippingbox")
+        }
+        Button { appState.openInspector(.terminal) } label: {
+            Label("Terminal", systemImage: "terminal")
+        }
+
+        Divider()
+
+        Button { appState.presentedSheet = .activityCenter } label: {
+            Label("Activity", systemImage: "waveform.path.ecg")
+        }
+        Button { appState.presentedSheet = .settings } label: {
             Label("Settings", systemImage: "gearshape")
         }
     }
@@ -229,29 +284,84 @@ struct RivetRootView: View {
         switch sheet {
         case .activityCenter:
             ActivityCenterSheet(appState: appState)
+                .presentationDetents([.medium, .large])
         case .settings:
             SettingsSheet(appState: appState)
+                .navigationTransition(.zoom(sourceID: settingsTransitionID(for: selectedTab), in: zoomNamespace))
         case .reportExport:
             ReportExportSheet(appState: appState)
         case .retainedContext:
             RetainedContextSheet(appState: appState)
+                .presentationDetents([.medium, .large])
         case .providerSetup:
             ProviderSetupSheet(appState: appState)
         }
     }
 
-    // MARK: - Actions
+    // MARK: - Derived Navigation Helpers
 
-    private func syncCompactPath(for selection: InspectorSelection?) {
-        guard horizontalSizeClass == .compact else { return }
-        if let selection {
-            if compactPath.last != selection {
-                compactPath = [selection]
-            }
-        } else if !compactPath.isEmpty {
-            compactPath = []
-        }
+    private var projectTitle: String {
+        appState.workspaceStore.activeProject?.name ?? "Rivet"
     }
+
+    private var buildDeltaSubtitle: String {
+        let store = appState.workspaceStore
+        let baseOrig = store.activeProject?.activeBaselineDigest.flatMap { digest in
+            store.originals.first { $0.digest == digest }
+        }
+        let candOrig = store.activeProject?.activeCandidateDigest.flatMap { digest in
+            store.originals.first { $0.digest == digest }
+        }
+        if let baseOrig, let candOrig, baseOrig.digest != candOrig.digest {
+            return "\(shortBuildLabel(for: baseOrig)) → \(shortBuildLabel(for: candOrig))"
+        }
+        if store.originals.count == 1, let only = store.originals.first {
+            return shortBuildLabel(for: only)
+        }
+        return ""
+    }
+
+    private var shouldShowActivityPill: Bool {
+        appState.activityViewModel.activeRunningCount > 0
+            || appState.activityViewModel.overallStatus != .verified
+    }
+
+    private var activeTaskSummary: String? {
+        if let activeTask = appState.activityViewModel.tasks.first(where: { !$0.status.isTerminal }) {
+            return activeTask.title
+        }
+        return appState.activityViewModel.pendingApproval?.toolName
+    }
+
+    private var onboardingPresentedBinding: Binding<Bool> {
+        Binding(
+            get: { !appState.hasCompletedOnboarding },
+            set: { isPresented in
+                if !isPresented { appState.completeOnboarding() }
+            }
+        )
+    }
+
+    private func settingsTransitionID(for tab: RootNavigationTab) -> String {
+        let primaryTab: RootNavigationTab = tab.workspaceSegment != nil ? tab : .chat
+        return "settings-\(primaryTab.rawValue)"
+    }
+
+    private func inspectorBinding(for tab: RootNavigationTab) -> Binding<InspectorSelection?> {
+        Binding(
+            get: { selectedTab == tab ? appState.inspectorViewModel.selection : nil },
+            set: { newValue in
+                if selectedTab == tab { appState.inspectorViewModel.selection = newValue }
+            }
+        )
+    }
+
+    private func shortBuildLabel(for record: OriginalArtifactRecord) -> String {
+        if let label = record.label, !label.isEmpty { return label }
+        return record.originalFilename
+    }
+
+    // MARK: - Actions
 
     private func triggerBuildComparison() {
         Task {
@@ -262,7 +372,7 @@ struct RivetRootView: View {
                 appState.alertItem = AppAlertItem(
                     title: "Comparison Unavailable",
                     message: error.localizedDescription,
-                    nextAction: "Import at least two builds into Originals/ first."
+                    nextAction: "Import at least two builds into this project first."
                 )
             }
         }
@@ -272,9 +382,7 @@ struct RivetRootView: View {
         switch result {
         case .success(let urls):
             Task {
-                for url in urls {
-                    await appState.handleIncomingURL(url)
-                }
+                for url in urls { await appState.handleIncomingURL(url) }
             }
         case .failure(let error):
             appState.alertItem = AppAlertItem(
@@ -288,115 +396,8 @@ struct RivetRootView: View {
     private static var importableContentTypes: [UTType] {
         var types: [UTType] = [.zip, .data, .plainText, .json, .item]
         for ext in ["ipa", "dylib", "ips", "rivetreport"] {
-            if let ut = UTType(filenameExtension: ext) {
-                types.append(ut)
-            }
+            if let ut = UTType(filenameExtension: ext) { types.append(ut) }
         }
         return types
-    }
-}
-
-/// Inline workspace segment container (`Chat · Files · Results`) shared across compact and regular scenes.
-private struct WorkspaceShellView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @ScaledMetric(relativeTo: .footnote) private var barHorizontalPadding: CGFloat = 12
-    @ScaledMetric(relativeTo: .footnote) private var barVerticalPadding: CGFloat = 8
-
-    let appState: RivetAppState
-    let onImportFile: () -> Void
-
-    var body: some View {
-        @Bindable var bindableState = appState
-        let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
-
-        VStack(spacing: 0) {
-            Picker("Workspace Section", selection: $bindableState.selectedSegment) {
-                ForEach(WorkspaceSegment.allCases) { segment in
-                    Text(segment.title)
-                        .tag(segment)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, barHorizontalPadding)
-            .padding(.vertical, barVerticalPadding)
-            .background { palette.surface }
-
-            Divider()
-                .overlay { palette.hairline }
-
-            Group {
-                switch appState.selectedSegment {
-                case .chat:
-                    ProjectChatView(appState: appState)
-                case .files:
-                    ProjectFilesView(appState: appState, onImportFile: onImportFile)
-                case .results:
-                    ProjectResultsView(appState: appState)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .background { palette.canvas.ignoresSafeArea() }
-    }
-}
-
-/// Compact breadcrumb header showing active project and version comparison delta (`Atlas / Build 48 → 49`).
-private struct WorkspaceBreadcrumbHeader: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    let appState: RivetAppState
-
-    var body: some View {
-        let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
-        let projectName = appState.workspaceStore.activeProject?.name ?? "Rivet"
-        let subtitle = comparisonSubtitle
-
-        HStack(spacing: 5) {
-            Text(projectName)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.primaryText)
-                .lineLimit(1)
-
-            if let subtitle {
-                Text(verbatim: "/")
-                    .font(.caption)
-                    .foregroundStyle(palette.tertiaryText)
-                    .accessibilityHidden(true)
-
-                Text(subtitle)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(palette.secondaryText)
-                    .lineLimit(1)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var comparisonSubtitle: String? {
-        let store = appState.workspaceStore
-        let baseOrig = store.activeProject?.activeBaselineDigest.flatMap { digest in
-            store.originals.first { $0.digest == digest }
-        }
-        let candOrig = store.activeProject?.activeCandidateDigest.flatMap { digest in
-            store.originals.first { $0.digest == digest }
-        }
-        if let baseOrig, let candOrig, baseOrig.digest != candOrig.digest {
-            let lhs = shortBuildLabel(for: baseOrig)
-            let rhs = shortBuildLabel(for: candOrig)
-            return "\(lhs) → \(rhs)"
-        }
-        if store.originals.count == 1, let only = store.originals.first {
-            return shortBuildLabel(for: only)
-        }
-        return nil
-    }
-
-    private func shortBuildLabel(for record: OriginalArtifactRecord) -> String {
-        if let label = record.label, !label.isEmpty {
-            return label
-        }
-        return record.originalFilename
     }
 }

@@ -85,7 +85,7 @@ public struct MarkdownInlineTextView: View {
                     isTrustedLocalRecord: isTrustedLocalRecord
                 ) {
                     run.link = safeURL
-                    run.swiftUI.foregroundColor = palette.graphiteAccent
+                    run.swiftUI.foregroundColor = palette.accent
                     run.swiftUI.underlineStyle = .single
                 }
                 result.append(run)

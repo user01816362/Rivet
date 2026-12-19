@@ -4,7 +4,7 @@ import RivetDesignSystem
 import RivetWorkbench
 import SwiftUI
 
-/// Address interpretation mode for the Hex & ARM64 Disassembly jump bar.
+/// Address interpretation mode for the Hex & ARM64 Disassembly jump sheet.
 enum HexAddressMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     case vmAddress
     case fileOffset
@@ -32,8 +32,96 @@ struct ARM64XRefSheetTarget: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Jump menu surfacing `LC_MAIN`, key Mach-O sections (`__TEXT,__text`, `__TEXT,__cstring`, etc.),
-/// and `LC_FUNCTION_STARTS` entries for instant VM-aware navigation.
+/// Compact native Jump sheet combining VM Addr / File Offset navigation, Mach-O section/function jump,
+/// and page size selection.
+struct HexJumpSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    @Binding var addressMode: HexAddressMode
+    @Binding var addressInput: String
+    @Binding var pageBytes: Int
+    @Binding var offsetError: String?
+
+    let matchedSlice: MachOSliceReport?
+    let onJumpInput: () -> Void
+    let onJumpSectionOrFunction: (UInt64, UInt64?, Bool) -> Void
+    let onPageSizeChanged: (Int) -> Void
+
+    private let allowedPageSizes = [256, 512, 1_024, 4_096]
+
+    var body: some View {
+        let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
+
+        NavigationStack {
+            Form {
+                Section("Jump to Address") {
+                    Picker("Address Mode", selection: $addressMode) {
+                        ForEach(HexAddressMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    HStack(spacing: 8) {
+                        TextField(
+                            addressMode == .vmAddress ? "VM Addr (e.g. 0x100004000)" : "Offset (e.g. 0x4000)",
+                            text: $addressInput
+                        )
+                        .font(.body.monospaced())
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                        .submitLabel(.go)
+                        .rivetTechnicalLTR()
+                        .onSubmit { onJumpInput() }
+
+                        Button("Jump") {
+                            onJumpInput()
+                        }
+                        .buttonStyle(.glassProminent)
+                        .tint(palette.accent)
+                        .controlSize(.small)
+                    }
+
+                    if let offsetError {
+                        Text(offsetError)
+                            .font(.caption)
+                            .foregroundStyle(palette.statusError)
+                    }
+                }
+
+                Section("Page Size") {
+                    Picker("Bytes per Page", selection: $pageBytes) {
+                        ForEach(allowedPageSizes, id: \.self) { size in
+                            Text("\(size) B").tag(size)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: pageBytes) { _, newSize in
+                        onPageSizeChanged(newSize)
+                    }
+                }
+
+                Section("Mach-O Sections & Functions") {
+                    HexSectionFunctionJumpMenu(slice: matchedSlice) { off, vm, includeARM64 in
+                        onJumpSectionOrFunction(off, vm, includeARM64)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Jump & Paging")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .close) { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+/// Jump menu surfacing `LC_MAIN`, key Mach-O sections, and `LC_FUNCTION_STARTS` entries.
 struct HexSectionFunctionJumpMenu: View {
     let slice: MachOSliceReport?
     let onJump: (UInt64, UInt64?, Bool) -> Void
@@ -87,15 +175,40 @@ struct HexSectionFunctionJumpMenu: View {
                 Text("No Mach-O slice metadata matched for this file")
             }
         } label: {
-            Label("Jump To", systemImage: "list.bullet.indent")
-                .font(.caption.weight(.semibold))
+            Label("Jump to Section or Function", systemImage: "list.bullet.indent")
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .buttonStyle(.glass)
     }
 }
 
-/// Inline `find_hex` wildcard byte-pattern search card (`ff c3 ?? d1`) with 1-tap hit navigation.
+/// Sheet hosting `HexPatternSearchCard` (`find_hex` wildcards) inside native `List(.insetGrouped)`.
+struct HexPatternSearchSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let inspector: InspectorViewModel
+    let activePath: String
+    let onSelectMatch: (BinaryPatternMatch) -> Void
+
+    var body: some View {
+        NavigationStack {
+            HexPatternSearchCard(
+                inspector: inspector,
+                activePath: activePath,
+                onSelectMatch: onSelectMatch
+            )
+            .navigationTitle("Find Hex Pattern")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .close) { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+/// Wildcard `find_hex` byte-pattern search (`ff c3 ?? d1`) with native grouped hit list.
 struct HexPatternSearchCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -110,50 +223,40 @@ struct HexPatternSearchCard: View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
         let trimmed = patternInput.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        InspectorSectionCard(
-            title: "Hex Pattern Search",
-            subtitle: "Supports ?? byte wildcards (e.g. ff c3 ?? d1)"
-        ) {
-            if !inspector.hexPatternMatches.isEmpty {
-                InspectorBadgePill(
-                    text: "\(inspector.hexPatternMatches.count) hit(s)",
-                    tint: palette.graphiteAccent
-                )
-            }
-        } content: {
-            HStack(spacing: 8) {
-                TextField("ff c3 ?? d1", text: $patternInput)
-                    .font(.caption.monospaced())
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled(true)
-                    .submitLabel(.search)
-                    .rivetTechnicalLTR()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background {
-                        RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                            .fill(palette.elevatedSurface)
-                    }
-                    .onSubmit { runSearch() }
+        List {
+            Section {
+                HStack(spacing: 8) {
+                    TextField("ff c3 ?? d1", text: $patternInput)
+                        .font(.body.monospaced())
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                        .submitLabel(.search)
+                        .rivetTechnicalLTR()
+                        .onSubmit { runSearch() }
 
-                Button {
-                    runSearch()
-                } label: {
-                    if inspector.isSearchingPattern {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Text("Find Hex")
+                    Button {
+                        runSearch()
+                    } label: {
+                        if inspector.isSearchingPattern {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("Find")
+                        }
                     }
+                    .buttonStyle(.glassProminent)
+                    .tint(palette.accent)
+                    .controlSize(.small)
+                    .disabled(trimmed.isEmpty || inspector.isSearchingPattern || activePath.isEmpty)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(palette.graphiteAccent)
-                .controlSize(.small)
-                .disabled(trimmed.isEmpty || inspector.isSearchingPattern || activePath.isEmpty)
+            } header: {
+                Text("Hex Pattern")
+            } footer: {
+                Text("Supports ?? byte wildcards (for example, ff c3 ?? d1).")
             }
 
             if !inspector.hexPatternMatches.isEmpty {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(inspector.hexPatternMatches.prefix(40).enumerated()), id: \.offset) { idx, match in
+                Section("Matches (\(inspector.hexPatternMatches.count))") {
+                    ForEach(Array(inspector.hexPatternMatches.prefix(40).enumerated()), id: \.offset) { _, match in
                         Button {
                             onSelectMatch(match)
                         } label: {
@@ -162,7 +265,7 @@ struct HexPatternSearchCard: View {
                                     Text(
                                         verbatim: "\(match.virtualAddress.map(InspectorFormatting.hex) ?? InspectorFormatting.hex(match.fileOffset)) · off \(InspectorFormatting.hex(match.fileOffset))"
                                     )
-                                    .font(.caption2.monospaced().weight(.semibold))
+                                    .font(.caption.monospaced().weight(.semibold))
                                     .foregroundStyle(palette.primaryText)
                                     Text(verbatim: "\(match.sectionName ?? "binary") · \(match.matchedHex)")
                                         .font(.caption2.monospaced())
@@ -172,22 +275,17 @@ struct HexPatternSearchCard: View {
                                 .rivetTechnicalLTR()
                                 Spacer(minLength: 4)
                                 Image(systemName: "arrow.forward.circle")
-                                    .font(.caption)
-                                    .foregroundStyle(palette.graphiteAccent)
+                                    .foregroundStyle(palette.accent)
                                     .accessibilityHidden(true)
                             }
-                            .padding(.vertical, 3)
-                            .contentShape(.rect)
                         }
-                        .buttonStyle(.plain)
-
-                        if idx < min(inspector.hexPatternMatches.count, 40) - 1 {
-                            Divider().overlay { palette.hairline }
-                        }
+                        .tint(palette.primaryText)
                     }
                 }
             }
         }
+        .listStyle(.insetGrouped)
+        .scrollEdgeEffectStyle(.soft, for: .all)
     }
 
     private func runSearch() {
@@ -199,7 +297,7 @@ struct HexPatternSearchCard: View {
     }
 }
 
-/// Read-only 16-byte monospaced LTR bounded hex dump card.
+/// Read-only 16-byte monospaced LTR bounded hex dump surface.
 struct BoundedHexDumpCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -211,8 +309,8 @@ struct BoundedHexDumpCard: View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
         InspectorSectionCard(
-            title: "Bounded Hex Dump",
-            subtitle: "Read-only 16-byte columns · LTR monospace"
+            title: "Hex Dump",
+            subtitle: "16-byte columns · LTR monospace"
         ) {
             if let page, !page.formattedLines.isEmpty {
                 ScrollView(.horizontal) {
@@ -237,68 +335,5 @@ struct BoundedHexDumpCard: View {
                     .foregroundStyle(palette.secondaryText)
             }
         }
-    }
-}
-
-/// Pure helpers locating Mach-O slice metadata and mapping virtual addresses for Hex & Disasm navigation.
-enum HexSliceResolver {
-    static func matchSlice(
-        activePath: String,
-        inventories: [String: ArtifactInventory],
-        baseVMAddress: UInt64?
-    ) -> MachOSliceReport? {
-        let filename = (activePath as NSString).lastPathComponent
-        if let scopedEntry = inventories.first(where: { digest, _ in
-            !digest.isEmpty && activePath.contains("/\(digest)/")
-        }) {
-            let scopedBinaries = scopedEntry.value.binaries
-            if let suffixMatch = scopedBinaries.first(where: {
-                activePath.hasSuffix("/\($0.relativePath)") || $0.relativePath == activePath
-            }), let slice = suffixMatch.slices.first {
-                return slice
-            }
-            if let byName = scopedBinaries.first(where: {
-                ($0.relativePath as NSString).lastPathComponent == filename
-            }), let slice = byName.slices.first {
-                return slice
-            }
-        }
-        let allBinaries = inventories.values.flatMap(\.binaries)
-        if let exact = allBinaries.first(where: {
-            $0.relativePath == activePath || activePath.hasSuffix("/\($0.relativePath)")
-        }), let slice = exact.slices.first {
-            return slice
-        }
-        if let byName = allBinaries.first(where: {
-            ($0.relativePath as NSString).lastPathComponent == filename
-        }), let slice = byName.slices.first {
-            return slice
-        }
-        if let baseVM = baseVMAddress {
-            for binary in allBinaries {
-                if let slice = binary.slices.first(where: { $0.fileOffset(forVMAddress: baseVM) != nil }) {
-                    return slice
-                }
-            }
-        }
-        return nil
-    }
-
-    static func resolveFileOffset(
-        forVMAddress targetVM: UInt64,
-        slice: MachOSliceReport?,
-        page: HexPage?
-    ) -> UInt64? {
-        if let mapped = slice?.absoluteFileOffset(forVMAddress: targetVM) {
-            return mapped
-        }
-        if let page, let baseVM = page.baseVMAddress {
-            let delta = Int64(bitPattern: targetVM) &- Int64(bitPattern: baseVM)
-            let (candidate, overflow) = Int64(bitPattern: page.offset).addingReportingOverflow(delta)
-            if !overflow, candidate >= 0, UInt64(candidate) < page.totalFileSize {
-                return UInt64(candidate)
-            }
-        }
-        return nil
     }
 }

@@ -21,7 +21,7 @@ struct ChatComposerAttachmentsStrip: View {
                     HStack(spacing: 5) {
                         Image(systemName: "text.quote")
                             .font(.caption2)
-                            .foregroundStyle(palette.secondaryText)
+                            .foregroundStyle(palette.accent)
                             .accessibilityHidden(true)
                         Text(String(excerpt.prefix(36)))
                             .font(.caption)
@@ -32,10 +32,10 @@ struct ChatComposerAttachmentsStrip: View {
                             appState.chatViewModel.persistSession()
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.caption2)
+                                .font(.caption)
                                 .foregroundStyle(palette.tertiaryText)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.rivetTactile)
                         .accessibilityLabel("Remove context excerpt")
                     }
                     .rivetQuietChip()
@@ -45,7 +45,7 @@ struct ChatComposerAttachmentsStrip: View {
                     HStack(spacing: 5) {
                         Image(systemName: "paperclip")
                             .font(.caption2)
-                            .foregroundStyle(palette.secondaryText)
+                            .foregroundStyle(palette.accent)
                             .accessibilityHidden(true)
                         Text(verbatim: (path as NSString).lastPathComponent)
                             .font(.caption)
@@ -56,10 +56,10 @@ struct ChatComposerAttachmentsStrip: View {
                             appState.chatViewModel.persistSession()
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.caption2)
+                                .font(.caption)
                                 .foregroundStyle(palette.tertiaryText)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.rivetTactile)
                         .accessibilityLabel("Remove attachment \((path as NSString).lastPathComponent)")
                     }
                     .rivetQuietChip()
@@ -74,7 +74,7 @@ struct ChatComposerAttachmentsStrip: View {
         HStack(spacing: 5) {
             Image(systemName: chip.systemImage)
                 .font(.caption2)
-                .foregroundStyle(palette.graphiteAccent)
+                .foregroundStyle(palette.accent)
                 .accessibilityHidden(true)
             Text(chip.title)
                 .font(.caption.weight(.medium))
@@ -89,10 +89,10 @@ struct ChatComposerAttachmentsStrip: View {
                 appState.chatViewModel.removeContextChip(id: chip.id)
             } label: {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(palette.tertiaryText)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.rivetTactile)
             .accessibilityLabel("Remove context chip \(chip.title)")
         }
         .rivetQuietChip()

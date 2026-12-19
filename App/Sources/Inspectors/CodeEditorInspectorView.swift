@@ -4,19 +4,19 @@ import RivetDesignSystem
 import RivetWorkbench
 import SwiftUI
 
-/// Source code editor for `Source/` files with line wrapping toggle, live `CompactDiffCard`,
-/// APFS-first checkpoints with byte-identical restore verification, and strictly local Git controls.
+/// Full-height non-nested source code editor for `Source/` files with `.toolbarTitleMenu` file switching,
+/// native Liquid Glass toolbar controls, live Myers diff sheet, APFS checkpoints, and local Git sheet.
 struct CodeEditorInspectorView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-
-    @ScaledMetric(relativeTo: .body) private var editorMinHeight: CGFloat = 280
 
     let appState: RivetAppState
     let relativePath: String
 
     @State private var wrapLines = true
-    @State private var showingFullDiffSheet = false
+    @State private var isShowingDiffSheet = false
+    @State private var isShowingCheckpointsSheet = false
+    @State private var isShowingLocalGitSheet = false
     @State private var checkpointToRestore: CheckpointRecord? = nil
 
     init(appState: RivetAppState, relativePath: String) {
@@ -35,64 +35,92 @@ struct CodeEditorInspectorView: View {
         inspector.editorContent != inspector.editorOriginalContent
     }
 
+    private var fileName: String {
+        inspector.editorRelativePath.isEmpty
+            ? "Code Editor"
+            : (inspector.editorRelativePath as NSString).lastPathComponent
+    }
+
+    private var diffChangeCount: Int {
+        guard let diff = inspector.editorDiff else { return 0 }
+        return diff.addedLines + diff.removedLines
+    }
+
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
+        @Bindable var vm = inspector
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                fileSelectorAndEditorCard(palette: palette)
-
-                if let diff = inspector.editorDiff, diff.addedLines > 0 || diff.removedLines > 0 {
-                    let compact = CompactDiffSummary.fromUnifiedDiff(
-                        diff.unifiedText,
-                        filePath: diff.filePath,
-                        maxPreviewLines: 24
-                    )
-                    CompactDiffCard(diff: compact) {
-                        showingFullDiffSheet = true
+        Group {
+            if vm.editorRelativePath.isEmpty {
+                ContentUnavailableView {
+                    Label("No Source File Open", systemImage: "chevron.left.forwardslash.chevron.right")
+                } description: {
+                    Text("Choose a file from the title menu or the Files tab to edit and track local diffs.")
+                }
+            } else if wrapLines {
+                codeTextEditor(text: $vm.editorContent, palette: palette)
+            } else {
+                ScrollView(.horizontal) {
+                    codeTextEditor(text: $vm.editorContent, palette: palette)
+                        .frame(minWidth: 760, maxHeight: .infinity)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { palette.codeSurface.ignoresSafeArea() }
+        .navigationTitle(fileName)
+        .navigationSubtitle(hasUnsavedChanges ? "Edited" : "Saved")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarTitleMenu {
+            if sourceFiles.isEmpty {
+                Text("No files found under Source/")
+            } else {
+                ForEach(sourceFiles) { entry in
+                    Button {
+                        Task { await inspector.openSourceFile(relativePath: entry.relativePath) }
+                    } label: {
+                        if entry.relativePath == inspector.editorRelativePath {
+                            Label(entry.relativePath, systemImage: "checkmark")
+                        } else {
+                            Text(verbatim: entry.relativePath)
+                        }
                     }
                 }
-
-                if let status = inspector.lastStatusMessage, !status.isEmpty {
-                    Text(status)
-                        .font(.caption)
-                        .foregroundStyle(palette.statusVerified)
-                        .padding(.horizontal, 4)
-                }
-
-                if let error = inspector.lastError, !error.isEmpty {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(palette.statusError)
-                        .padding(.horizontal, 4)
-                }
-
-                CodeEditorCheckpointsCard(inspector: inspector) { cp in
-                    checkpointToRestore = cp
-                }
-
-                CodeEditorLocalGitCard(inspector: inspector)
             }
-            .padding()
         }
-        .background { palette.canvas.ignoresSafeArea() }
-        .navigationTitle(
-            inspector.editorRelativePath.isEmpty
-                ? "Code Editor"
-                : (inspector.editorRelativePath as NSString).lastPathComponent
-        )
-        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task { await inspector.saveSourceFileWithCheckpoint() }
-                } label: {
-                    Label("Save", systemImage: "checkmark.circle")
+                if hasUnsavedChanges && !inspector.editorRelativePath.isEmpty {
+                    Button {
+                        Task {
+                            await inspector.saveSourceFileWithCheckpoint()
+                            appState.showToast("Saved with checkpoint")
+                        }
+                    } label: {
+                        Label("Save", systemImage: "checkmark")
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(palette.accent)
+                } else {
+                    Button {
+                        Task { await inspector.saveSourceFileWithCheckpoint() }
+                    } label: {
+                        Label("Save", systemImage: "checkmark")
+                    }
+                    .disabled(true)
                 }
-                .disabled(!hasUnsavedChanges || inspector.editorRelativePath.isEmpty)
             }
+            .visibilityPriority(.high)
 
             ToolbarOverflowMenu {
+                if hasUnsavedChanges {
+                    Button(role: .destructive) {
+                        inspector.editorContent = inspector.editorOriginalContent
+                        inspector.updateEditorDiff()
+                    } label: {
+                        Label("Discard Unsaved Buffer", systemImage: "arrow.uturn.backward")
+                    }
+                }
                 Button {
                     wrapLines.toggle()
                 } label: {
@@ -109,6 +137,29 @@ struct CodeEditorInspectorView: View {
                     Label("Open Build & SDKs", systemImage: "hammer")
                 }
             }
+
+            ToolbarItemGroup(placement: .bottomBar) {
+                Button {
+                    isShowingDiffSheet = true
+                } label: {
+                    Label(
+                        diffChangeCount > 0 ? "Diff (\(diffChangeCount))" : "Diff",
+                        systemImage: "plus.forwardslash.minus"
+                    )
+                }
+
+                Button {
+                    isShowingCheckpointsSheet = true
+                } label: {
+                    Label("Checkpoints", systemImage: "clock.arrow.circlepath")
+                }
+
+                Button {
+                    isShowingLocalGitSheet = true
+                } label: {
+                    Label("Local Git", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                }
+            }
         }
         .task(id: relativePath) {
             if !relativePath.isEmpty && inspector.editorRelativePath != relativePath {
@@ -117,112 +168,49 @@ struct CodeEditorInspectorView: View {
             await inspector.refreshCheckpoints()
             await inspector.refreshLocalGitIfPresent()
         }
-        .confirmationDialog(
-            "Restore Checkpoint?",
-            item: $checkpointToRestore
-        ) { cp in
-            Button("Restore '\(cp.label)'", role: .destructive) {
-                Task { await inspector.restoreCheckpoint(cp) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { cp in
-            Text("Rivet creates an automatic 'Before Restore' safety checkpoint, restores SHA-256 \(InspectorFormatting.shortDigest(cp.treeSHA256)), and verifies byte-for-byte tree identity.")
+        .sheet(isPresented: $isShowingDiffSheet) {
+            diffSheet(palette: palette)
+                .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: $showingFullDiffSheet) {
-            if let diff = inspector.editorDiff {
-                fullDiffSheet(diff: diff, palette: palette)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func fileSelectorAndEditorCard(palette: RivetPalette) -> some View {
-        @Bindable var vm = inspector
-
-        InspectorSectionCard(
-            title: "Source Editor",
-            subtitle: vm.editorRelativePath.isEmpty ? "Select a Source/ file" : vm.editorRelativePath
-        ) {
-            if hasUnsavedChanges {
-                InspectorBadgePill(text: "Unsaved", tint: palette.statusWarning)
-            } else {
-                InspectorBadgePill(text: "Saved", tint: palette.statusVerified)
-            }
-        } content: {
-            // File selector & line wrap bar
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    fileSelectorMenu(palette: palette)
-                    Spacer(minLength: 4)
-                    wrapToggleButton(palette: palette)
+        .sheet(isPresented: $isShowingCheckpointsSheet) {
+            NavigationStack {
+                CodeEditorCheckpointsCard(inspector: inspector) { cp in
+                    checkpointToRestore = cp
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    fileSelectorMenu(palette: palette)
-                    wrapToggleButton(palette: palette)
-                }
-            }
-
-            // Monospaced LTR code editor
-            if wrapLines {
-                codeTextEditor(text: $vm.editorContent, palette: palette)
-                    .frame(minHeight: editorMinHeight)
-            } else {
-                ScrollView(.horizontal) {
-                    codeTextEditor(text: $vm.editorContent, palette: palette)
-                        .frame(minWidth: 720, minHeight: editorMinHeight)
-                }
-            }
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    saveControls(palette: palette)
-                }
-                VStack(spacing: 8) {
-                    saveControls(palette: palette)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func fileSelectorMenu(palette: RivetPalette) -> some View {
-        Menu {
-            if sourceFiles.isEmpty {
-                Text("No files found under Source/")
-            } else {
-                ForEach(sourceFiles) { entry in
-                    Button {
-                        Task { await inspector.openSourceFile(relativePath: entry.relativePath) }
-                    } label: {
-                        Text(verbatim: entry.relativePath)
+                .navigationTitle("Checkpoints")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(role: .close) { isShowingCheckpointsSheet = false }
                     }
                 }
+                .confirmationDialog(
+                    "Restore Checkpoint?",
+                    item: $checkpointToRestore
+                ) { cp in
+                    Button("Restore '\(cp.label)'", role: .destructive) {
+                        Task { await inspector.restoreCheckpoint(cp) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { cp in
+                    Text("Rivet creates an automatic 'Before Restore' safety checkpoint, restores SHA-256 \(InspectorFormatting.shortDigest(cp.treeSHA256)), and verifies byte-for-byte tree identity.")
+                }
             }
-        } label: {
-            Label(
-                inspector.editorRelativePath.isEmpty
-                    ? "Choose File"
-                    : (inspector.editorRelativePath as NSString).lastPathComponent,
-                systemImage: "doc.text"
-            )
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(palette.primaryText)
+            .presentationDetents([.medium, .large])
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-    }
-
-    @ViewBuilder
-    private func wrapToggleButton(palette: RivetPalette) -> some View {
-        Button {
-            wrapLines.toggle()
-        } label: {
-            Label(wrapLines ? "Wrap: On" : "Wrap: Off", systemImage: "text.word.spacing")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(palette.primaryText)
+        .sheet(isPresented: $isShowingLocalGitSheet) {
+            NavigationStack {
+                CodeEditorLocalGitCard(inspector: inspector)
+                    .navigationTitle("Local Git")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(role: .close) { isShowingLocalGitSheet = false }
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
     }
 
     @ViewBuilder
@@ -233,15 +221,9 @@ struct CodeEditorInspectorView: View {
             .scrollContentBackground(.hidden)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled(true)
-            .padding(8)
-            .background {
-                RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                    .fill(palette.codeSurface)
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                    .strokeBorder(palette.hairline, lineWidth: 0.75)
-            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .rivetTechnicalLTR()
             .onChange(of: inspector.editorContent) { _, _ in
                 inspector.updateEditorDiff()
@@ -249,47 +231,48 @@ struct CodeEditorInspectorView: View {
     }
 
     @ViewBuilder
-    private func saveControls(palette: RivetPalette) -> some View {
-        Button {
-            Task { await inspector.saveSourceFileWithCheckpoint() }
-        } label: {
-            Label("Save with Checkpoint", systemImage: "checkmark.shield")
-                .font(.caption.weight(.semibold))
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(palette.graphiteAccent)
-        .disabled(!hasUnsavedChanges || inspector.editorRelativePath.isEmpty)
-
-        Button {
-            inspector.editorContent = inspector.editorOriginalContent
-            inspector.updateEditorDiff()
-        } label: {
-            Label("Discard Buffer", systemImage: "arrow.uturn.backward")
-                .font(.caption.weight(.medium))
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.bordered)
-        .disabled(!hasUnsavedChanges)
-    }
-
-    @ViewBuilder
-    private func fullDiffSheet(diff: FileDiffSummary, palette: RivetPalette) -> some View {
+    private func diffSheet(palette: RivetPalette) -> some View {
         NavigationStack {
-            ScrollView([.vertical, .horizontal]) {
-                Text(verbatim: diff.unifiedText)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(palette.primaryText)
-                    .textSelection(.enabled)
-                    .padding()
-                    .rivetTechnicalLTR()
+            List {
+                if let diff = inspector.editorDiff, diff.addedLines > 0 || diff.removedLines > 0 {
+                    let compact = CompactDiffSummary.fromUnifiedDiff(
+                        diff.unifiedText,
+                        filePath: diff.filePath,
+                        maxPreviewLines: 48
+                    )
+                    Section("Live Changes") {
+                        CompactDiffCard(diff: compact)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                            .listRowBackground(Color.clear)
+                    }
+
+                    Section("Full Unified Diff") {
+                        ScrollView(.horizontal) {
+                            Text(verbatim: diff.unifiedText)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(palette.primaryText)
+                                .textSelection(.enabled)
+                                .rivetTechnicalLTR()
+                        }
+                    }
+                } else {
+                    Section {
+                        ContentUnavailableView(
+                            "No Unsaved Diff",
+                            systemImage: "checkmark.circle",
+                            description: Text("The active buffer matches the saved working copy on disk.")
+                        )
+                        .listRowBackground(Color.clear)
+                    }
+                }
             }
-            .background { palette.codeSurface.ignoresSafeArea() }
-            .navigationTitle("Full Unified Diff")
+            .listStyle(.insetGrouped)
+            .scrollEdgeEffectStyle(.soft, for: .all)
+            .navigationTitle("Unified Diff")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { showingFullDiffSheet = false }
+                    Button(role: .close) { isShowingDiffSheet = false }
                 }
             }
         }

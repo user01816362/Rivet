@@ -19,7 +19,7 @@ struct VoiceDictationDraftBanner: View {
             HStack(spacing: 6) {
                 Image(systemName: "waveform")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.graphiteAccent)
+                    .foregroundStyle(palette.accent)
                     .accessibilityHidden(true)
 
                 Text("Editable Voice Dictation Draft")
@@ -40,14 +40,10 @@ struct VoiceDictationDraftBanner: View {
             )
             .font(.footnote)
             .lineLimit(1...4)
-            .padding(8)
+            .padding(10)
             .background {
-                RoundedRectangle(cornerRadius: RivetMetrics.compactPadding, style: .continuous)
-                    .fill(palette.surface)
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: RivetMetrics.compactPadding, style: .continuous)
-                    .strokeBorder(palette.hairline, lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
+                    .fill(palette.inputWell)
             }
 
             ViewThatFits(in: .horizontal) {
@@ -59,8 +55,8 @@ struct VoiceDictationDraftBanner: View {
                 }
             }
         }
-        .padding(10)
-        .rivetSurfaceCard(cornerRadius: RivetMetrics.innerCornerRadius)
+        .padding(12)
+        .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
     }
 
     @ViewBuilder
@@ -69,17 +65,16 @@ struct VoiceDictationDraftBanner: View {
             appState.chatViewModel.applyDictationDraftToComposer()
         } label: {
             Label("Insert into Draft", systemImage: "text.insert")
-                .font(.caption.weight(.semibold))
         }
-        .buttonStyle(.borderedProminent)
-        .tint(palette.graphiteAccent)
+        .buttonStyle(.glassProminent)
+        .tint(palette.accent)
         .controlSize(.small)
         .disabled(appState.chatViewModel.dictationDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
         Button("Cancel", role: .cancel) {
             appState.chatViewModel.cancelDictation()
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.glass)
         .controlSize(.small)
     }
 }
@@ -99,52 +94,69 @@ struct AttachProjectFileSheet: View {
         let files = filteredWorkspaceFiles
 
         NavigationStack {
-            List {
+            Group {
                 if files.isEmpty {
-                    Text("No matching workspace files found.")
-                        .font(.footnote)
-                        .foregroundStyle(palette.secondaryText)
-                } else {
-                    ForEach(files) { file in
-                        let attached = appState.chatViewModel.attachedPaths.contains(file.relativePath)
-                        Button {
-                            toggleAttachment(file.relativePath)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(file.name)
-                                        .font(.subheadline)
-                                        .foregroundStyle(palette.primaryText)
-                                    Text(verbatim: file.relativePath)
-                                        .font(.caption2)
-                                        .foregroundStyle(palette.secondaryText)
-                                        .rivetTechnicalLTR()
-                                }
-                                Spacer(minLength: 4)
-                                if attached {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(palette.graphiteAccent)
-                                }
-                            }
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
+                    if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        ContentUnavailableView(
+                            "No Workspace Files",
+                            systemImage: "doc",
+                            description: Text("Import artifacts or add source files to attach them to chat.")
+                        )
+                    } else {
+                        ContentUnavailableView.search(text: searchQuery)
                     }
+                } else {
+                    List {
+                        ForEach(files) { file in
+                            let attached = appState.chatViewModel.attachedPaths.contains(file.relativePath)
+                            Button {
+                                toggleAttachment(file.relativePath)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: ProjectFileRowView.iconForFile(file))
+                                        .font(.subheadline)
+                                        .foregroundStyle(palette.accent)
+                                        .frame(width: 22)
+                                        .accessibilityHidden(true)
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(file.name)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(palette.primaryText)
+                                        Text(verbatim: file.relativePath)
+                                            .font(.caption)
+                                            .foregroundStyle(palette.secondaryText)
+                                            .rivetTechnicalLTR()
+                                    }
+
+                                    Spacer(minLength: 4)
+
+                                    if attached {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(palette.accent)
+                                    }
+                                }
+                                .contentShape(.rect)
+                            }
+                            .tint(palette.primaryText)
+                        }
+                    }
+                    .listStyle(.insetGrouped)
                 }
             }
             .searchable(text: $searchQuery, prompt: "Filter workspace files")
             .navigationTitle("Attach Project Files")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .close) {
                         dismiss()
                     }
                 }
             }
         }
         .presentationDetents([.medium, .large])
-        .tint(palette.graphiteAccent)
+        .tint(palette.accent)
     }
 
     private var filteredWorkspaceFiles: [ProjectFileEntry] {

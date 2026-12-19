@@ -4,7 +4,7 @@ import RivetDesignSystem
 import RivetWorkbench
 import SwiftUI
 
-/// Interactive VM-aware ARM64 disassembly card rendering `ARM64InstructionLine` rows
+/// Interactive borderless VM-aware ARM64 disassembly card rendering `ARM64InstructionLine` rows
 /// with branch target taps, resolved `ADRP+ADD`/symbol comments, and XRef / Copy / Send-to-Chat menus.
 struct ARM64DisassemblyInteractiveCard: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -22,7 +22,7 @@ struct ARM64DisassemblyInteractiveCard: View {
 
         InspectorSectionCard(
             title: "ARM64 Disassembly",
-            subtitle: "Tap branch targets to jump · Long-press row for XRefs or Chat (\(count) instructions)"
+            subtitle: "Tap branch targets to jump · Long-press for XRefs (\(count) instructions)"
         ) {
             if !instructions.isEmpty {
                 ScrollView(.horizontal) {
@@ -80,7 +80,7 @@ struct ARM64DisassemblyInteractiveCard: View {
 
                 Text(verbatim: line.mnemonic)
                     .font(.caption2.monospaced().weight(.semibold))
-                    .foregroundStyle(hasBranch ? palette.graphiteAccent : palette.primaryText)
+                    .foregroundStyle(hasBranch ? palette.accent : palette.primaryText)
 
                 if !line.operands.isEmpty {
                     Text(verbatim: line.operands)
@@ -91,7 +91,7 @@ struct ARM64DisassemblyInteractiveCard: View {
                 if hasBranch {
                     Image(systemName: "arrow.turn.down.right")
                         .font(.caption2)
-                        .foregroundStyle(palette.graphiteAccent)
+                        .foregroundStyle(palette.accent)
                         .accessibilityHidden(true)
                 }
 
@@ -105,7 +105,7 @@ struct ARM64DisassemblyInteractiveCard: View {
             .padding(.vertical, 2)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.rivetTactile)
         .contextMenu {
             Button {
                 onFindXRefs(line)
@@ -135,7 +135,7 @@ struct ARM64DisassemblyInteractiveCard: View {
     }
 }
 
-/// Sheet presenting static ARM64 cross-references (`BL`, `B`, `ADRP+ADD`, `ADRP+LDR`) discovered by `ARM64XRefScanner`.
+/// Native grouped sheet presenting static ARM64 cross-references discovered by `ARM64XRefScanner`.
 struct ARM64XRefMatchesSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -150,75 +150,62 @@ struct ARM64XRefMatchesSheet: View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    InspectorSectionCard(
-                        title: "ARM64 Cross-References",
-                        subtitle: "Target \(InspectorFormatting.hex(target.targetVMAddress)) · \(target.label)"
-                    ) {
-                        InspectorBadgePill(
-                            text: "\(matches.count) XRef(s)",
-                            tint: palette.graphiteAccent
-                        )
-                    } content: {
-                        if isSearching {
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small)
-                                Text("Scanning __TEXT,__text for BL/B and ADRP references…")
-                                    .font(.caption)
-                                    .foregroundStyle(palette.secondaryText)
-                            }
-                        } else if matches.isEmpty {
-                            Text("No static BL/B or ADRP+ADD/LDR references found pointing to \(InspectorFormatting.hex(target.targetVMAddress)).")
-                                .font(.caption)
+            List {
+                Section {
+                    if isSearching {
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text("Scanning __TEXT,__text for BL/B and ADRP references…")
+                                .font(.subheadline)
                                 .foregroundStyle(palette.secondaryText)
-                        } else {
-                            ForEach(Array(matches.enumerated()), id: \.offset) { idx, match in
-                                Button {
-                                    onJumpToMatch(match)
-                                    dismiss()
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        HStack(spacing: 6) {
-                                            InspectorBadgePill(text: xrefKindLabel(match.kind), tint: palette.graphiteAccent)
-                                            Text(verbatim: InspectorFormatting.hex(match.instructionVMAddress))
-                                                .font(.caption.monospaced().weight(.semibold))
-                                                .foregroundStyle(palette.primaryText)
-                                                .rivetTechnicalLTR()
-                                            Spacer(minLength: 4)
-                                            Image(systemName: "arrow.forward.circle")
-                                                .font(.caption)
-                                                .foregroundStyle(palette.graphiteAccent)
-                                                .accessibilityHidden(true)
-                                        }
-                                        let fnDesc = match.enclosingFunctionName
-                                            ?? match.enclosingFunctionAddress.map { "sub_\(String($0, radix: 16))" }
-                                            ?? "unknown function"
-                                        Text(verbatim: "in \(fnDesc) · off \(InspectorFormatting.hex(match.fileOffset))")
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(palette.secondaryText)
+                        }
+                    } else if matches.isEmpty {
+                        Text("No static BL/B or ADRP+ADD/LDR references found pointing to \(InspectorFormatting.hex(target.targetVMAddress)).")
+                            .font(.subheadline)
+                            .foregroundStyle(palette.secondaryText)
+                    } else {
+                        ForEach(Array(matches.enumerated()), id: \.offset) { _, match in
+                            Button {
+                                onJumpToMatch(match)
+                                dismiss()
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        InspectorBadgePill(text: xrefKindLabel(match.kind), tint: palette.accent)
+                                        Text(verbatim: InspectorFormatting.hex(match.instructionVMAddress))
+                                            .font(.caption.monospaced().weight(.semibold))
+                                            .foregroundStyle(palette.primaryText)
                                             .rivetTechnicalLTR()
+                                        Spacer(minLength: 4)
+                                        Image(systemName: "arrow.forward.circle")
+                                            .foregroundStyle(palette.accent)
+                                            .accessibilityHidden(true)
                                     }
-                                    .padding(.vertical, 3)
-                                    .contentShape(.rect)
-                                }
-                                .buttonStyle(.plain)
-
-                                if idx < matches.count - 1 {
-                                    Divider().overlay { palette.hairline }
+                                    let fnDesc = match.enclosingFunctionName
+                                        ?? match.enclosingFunctionAddress.map { "sub_\(String($0, radix: 16))" }
+                                        ?? "unknown function"
+                                    Text(verbatim: "in \(fnDesc) · off \(InspectorFormatting.hex(match.fileOffset))")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(palette.secondaryText)
+                                        .rivetTechnicalLTR()
                                 }
                             }
+                            .tint(palette.primaryText)
                         }
                     }
+                } header: {
+                    Text("ARM64 Cross-References (\(matches.count))")
+                } footer: {
+                    Text("Target \(InspectorFormatting.hex(target.targetVMAddress)) · \(target.label)")
                 }
-                .padding()
             }
-            .background { palette.canvas.ignoresSafeArea() }
+            .listStyle(.insetGrouped)
+            .scrollEdgeEffectStyle(.soft, for: .all)
             .navigationTitle("Find XRefs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
+                    Button(role: .close) { dismiss() }
                 }
             }
         }

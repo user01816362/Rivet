@@ -23,7 +23,8 @@ struct RenderedHeaderSheetItem: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Routes the deep Mach-O workbench tabs (**ObjC**, **Swift**, **Symbols**, **Strings**, **Deps**, **Security**).
+/// Routes the deep Mach-O workbench tabs (**ObjC**, **Swift**, **Symbols**, **Strings**, **Deps**, **Security**)
+/// directly as native `List` sections.
 struct MachODeepTabsView: View {
     let tab: MachOInspectorTab
     let inventory: ArtifactInventory
@@ -111,11 +112,18 @@ private struct MachOObjCTabSection: View {
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
-        VStack(alignment: .leading, spacing: 14) {
-            InspectorSectionCard(
-                title: "Objective-C Runtime Metadata",
-                subtitle: "\(dump.classes.count) classes · \(dump.protocols.count) protocols · \(dump.categories.count) categories"
-            ) {
+        Section {
+            if slice.encryptionInfo?.isEncrypted == true {
+                Text("Slice is encrypted (cryptid != 0). Objective-C runtime sections cannot be decoded statically.")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.statusWarning)
+            } else if dump.isEmpty {
+                Text("No Objective-C classes, protocols, or categories decoded in this slice.")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.secondaryText)
+            } else {
+                MachOTabFilterField(placeholder: "Filter classes, protocols, categories…", text: $filterText)
+
                 Button {
                     let rendered = ObjCHeaderRenderer.renderHeader(from: dump, targetName: binary.relativePath)
                     onViewRenderedSource(
@@ -127,67 +135,44 @@ private struct MachOObjCTabSection: View {
                     )
                 } label: {
                     Label("View .h Header", systemImage: "doc.plaintext")
-                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(palette.graphiteAccent)
-                .controlSize(.small)
-                .disabled(dump.isEmpty)
-            } content: {
-                if slice.encryptionInfo?.isEncrypted == true {
-                    Text("Slice is encrypted (cryptid != 0). Objective-C runtime sections cannot be decoded statically.")
-                        .font(.caption)
-                        .foregroundStyle(palette.statusWarning)
-                } else if dump.isEmpty {
-                    Text("No Objective-C classes, protocols, or categories decoded in this slice.")
-                        .font(.caption)
-                        .foregroundStyle(palette.secondaryText)
-                } else {
-                    MachOTabFilterField(placeholder: "Filter classes, protocols, categories…", text: $filterText)
+                .buttonStyle(.glassProminent)
+                .tint(palette.accent)
+            }
+        } header: {
+            Text("Objective-C Runtime")
+        } footer: {
+            Text("\(dump.classes.count) classes · \(dump.protocols.count) protocols · \(dump.categories.count) categories")
+        }
+
+        if !filteredClasses.isEmpty {
+            let visible = showAllClasses ? filteredClasses : Array(filteredClasses.prefix(40))
+            Section("Classes (\(filteredClasses.count))") {
+                ForEach(Array(visible.enumerated()), id: \.offset) { _, cls in
+                    classRow(cls, palette: palette)
+                }
+                if filteredClasses.count > 40 {
+                    Button(showAllClasses ? "Show Fewer" : "Show All \(filteredClasses.count) Classes") {
+                        showAllClasses.toggle()
+                    }
+                    .foregroundStyle(palette.accent)
                 }
             }
+        }
 
-            if !filteredClasses.isEmpty {
-                let visible = showAllClasses ? filteredClasses : Array(filteredClasses.prefix(40))
-                InspectorSectionCard(
-                    title: "Classes (\(filteredClasses.count))",
-                    subtitle: "Tap a class for its Evidence Coordinate or open its .h header"
-                ) {
-                    ForEach(Array(visible.enumerated()), id: \.offset) { idx, cls in
-                        classRow(cls, palette: palette)
-                        if idx < visible.count - 1 {
-                            Divider().overlay { palette.hairline }
-                        }
-                    }
-                    if filteredClasses.count > 40 {
-                        Button(showAllClasses ? "Show Fewer" : "Show All \(filteredClasses.count) Classes") {
-                            showAllClasses.toggle()
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.graphiteAccent)
-                    }
+        if !filteredProtocols.isEmpty {
+            Section("Protocols (\(filteredProtocols.count))") {
+                ForEach(Array(filteredProtocols.prefix(40).enumerated()), id: \.offset) { _, proto in
+                    protocolRow(proto, palette: palette)
                 }
             }
+        }
 
-            if !filteredProtocols.isEmpty {
-                InspectorSectionCard(title: "Protocols (\(filteredProtocols.count))") {
-                    ForEach(Array(filteredProtocols.prefix(40).enumerated()), id: \.offset) { idx, proto in
-                        protocolRow(proto, palette: palette)
-                        if idx < min(filteredProtocols.count, 40) - 1 {
-                            Divider().overlay { palette.hairline }
-                        }
-                    }
-                }
-            }
-
-            if !filteredCategories.isEmpty {
-                InspectorSectionCard(title: "Categories (\(filteredCategories.count))") {
-                    ForEach(Array(filteredCategories.prefix(40).enumerated()), id: \.offset) { idx, cat in
-                        categoryRow(cat, palette: palette)
-                        if idx < min(filteredCategories.count, 40) - 1 {
-                            Divider().overlay { palette.hairline }
-                        }
-                    }
+        if !filteredCategories.isEmpty {
+            Section("Categories (\(filteredCategories.count))") {
+                ForEach(Array(filteredCategories.prefix(40).enumerated()), id: \.offset) { _, cat in
+                    categoryRow(cat, palette: palette)
                 }
             }
         }
@@ -195,7 +180,7 @@ private struct MachOObjCTabSection: View {
 
     @ViewBuilder
     private func classRow(_ cls: ObjCClassInfo, palette: RivetPalette) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
             Button {
                 let coord = EvidenceCoordinate(
                     artifactDigest: binary.artifactDigest,
@@ -216,11 +201,11 @@ private struct MachOObjCTabSection: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(verbatim: cls.superclassName.map { "\(cls.name) : \($0)" } ?? cls.name)
-                            .font(.caption.monospaced().weight(.semibold))
+                            .font(.footnote.monospaced().weight(.semibold))
                             .foregroundStyle(palette.primaryText)
                             .rivetTechnicalLTR()
                         if cls.isSwiftClass {
-                            InspectorBadgePill(text: "Swift", tint: palette.graphiteAccent)
+                            InspectorBadgePill(text: "Swift", tint: palette.accent)
                         }
                     }
                     Text(
@@ -231,9 +216,8 @@ private struct MachOObjCTabSection: View {
                     .rivetTechnicalLTR()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.rivetTactile)
 
             headerQuickButton(title: "\(cls.name).h", subtitle: slice.architecture) {
                 ObjCHeaderRenderer.renderClass(cls)
@@ -263,7 +247,7 @@ private struct MachOObjCTabSection: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: proto.name)
-                        .font(.caption.monospaced().weight(.semibold))
+                        .font(.footnote.monospaced().weight(.semibold))
                         .foregroundStyle(palette.primaryText)
                         .rivetTechnicalLTR()
                     Text(verbatim: "vm \(InspectorFormatting.hex(proto.vmAddress)) · \(proto.instanceMethods.count + proto.classMethods.count) req · \(proto.optionalInstanceMethods.count + proto.optionalClassMethods.count) opt")
@@ -272,9 +256,8 @@ private struct MachOObjCTabSection: View {
                         .rivetTechnicalLTR()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.rivetTactile)
 
             headerQuickButton(title: "\(proto.name).h", subtitle: "@protocol · \(slice.architecture)") {
                 ObjCHeaderRenderer.renderProtocol(proto)
@@ -304,7 +287,7 @@ private struct MachOObjCTabSection: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: "\(cat.className ?? "NSObject") (\(cat.name))")
-                        .font(.caption.monospaced().weight(.semibold))
+                        .font(.footnote.monospaced().weight(.semibold))
                         .foregroundStyle(palette.primaryText)
                         .rivetTechnicalLTR()
                     Text(verbatim: "vm \(InspectorFormatting.hex(cat.vmAddress)) · \(cat.instanceMethods.count + cat.classMethods.count) methods")
@@ -313,9 +296,8 @@ private struct MachOObjCTabSection: View {
                         .rivetTechnicalLTR()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.rivetTactile)
 
             headerQuickButton(title: "\(cat.className ?? "Category")+\(cat.name).h", subtitle: "Category · \(slice.architecture)") {
                 ObjCHeaderRenderer.renderCategory(cat)
@@ -331,12 +313,12 @@ private struct MachOObjCTabSection: View {
             Text(verbatim: ".h")
                 .font(.caption2.monospaced().weight(.semibold))
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.glass)
         .controlSize(.mini)
     }
 }
 
-/// Shared inline filter field for Mach-O workbench tabs.
+/// Clean inline filter field embedded inside Mach-O native `List` sections.
 struct MachOTabFilterField: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -347,29 +329,25 @@ struct MachOTabFilterField: View {
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Image(systemName: "line.3.horizontal.decrease.circle")
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(palette.secondaryText)
                 .accessibilityHidden(true)
             TextField(placeholder, text: $text)
-                .font(.caption)
+                .font(.subheadline)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
             if !text.isEmpty {
-                Button { text = "" } label: {
+                Button {
+                    text = ""
+                } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(palette.tertiaryText)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.rivetTactile)
                 .accessibilityLabel("Clear filter")
             }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background {
-            RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                .fill(palette.elevatedSurface)
         }
     }
 }
@@ -397,8 +375,10 @@ struct RenderedSourceHeaderSheet: View {
                     .padding()
                     .rivetTechnicalLTR()
             }
+            .scrollEdgeEffectStyle(.soft, for: .all)
             .background { palette.codeSurface.ignoresSafeArea() }
             .navigationTitle(item.title)
+            .navigationSubtitle(item.subtitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -410,7 +390,7 @@ struct RenderedSourceHeaderSheet: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
+                    Button(role: .close) { dismiss() }
                 }
             }
         }

@@ -5,9 +5,9 @@ import RivetDesignSystem
 import SwiftUI
 import UIKit
 
-/// Expandable in-chat control sheet unifying Model/Provider selection, explicit On-Device vs. Remote
-/// disclosure, distinct verified Reasoning Effort, Agent Mode boundaries, separated Usage metrics
-/// (tagged Estimated), Privacy controls, and Retained Context inspection.
+/// Native toolbar control & grouped sheet unifying Model/Provider selection, explicit On-Device vs.
+/// Remote disclosure, distinct verified Reasoning Effort, Agent Mode boundaries, separated Usage
+/// metrics (tagged Estimated), Privacy controls, and Retained Context inspection.
 struct ChatControlsMenu: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -16,7 +16,6 @@ struct ChatControlsMenu: View {
 
     @State private var isSheetPresented = false
     @State private var pendingFreshThreadConfirm: FreshThreadConfirmation?
-    @State private var redactedExportNotice: String?
 
     private struct FreshThreadConfirmation: Identifiable, Hashable {
         let id = "fresh-thread"
@@ -25,33 +24,13 @@ struct ChatControlsMenu: View {
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
         let chat = appState.chatViewModel
-        let deployment = chat.selectedDeployment()
 
         Button {
-            redactedExportNotice = nil
             chat.recomputeContextBudget()
             isSheetPresented = true
         } label: {
-            HStack(spacing: 5) {
-                Text(chat.selectedMode.displayName)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.primaryText)
-                Text(verbatim: "·")
-                    .font(.caption)
-                    .foregroundStyle(palette.tertiaryText)
-                    .accessibilityHidden(true)
-                Text(ChatProviderDisplay.shortName(for: deployment.provider))
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryText)
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(palette.tertiaryText)
-                    .accessibilityHidden(true)
-            }
-            .rivetQuietChip()
+            Label("Chat Controls", systemImage: "slider.horizontal.3")
         }
-        .buttonStyle(.plain)
         .accessibilityLabel("Chat model, effort, mode, usage, and privacy controls")
         .sheet(isPresented: $isSheetPresented) {
             controlsSheet(palette: palette)
@@ -68,7 +47,7 @@ struct ChatControlsMenu: View {
         let isNetworkOptedOut = appState.workspaceStore.activeProject?.networkOptOut ?? false
 
         NavigationStack {
-            List {
+            Form {
                 modelAndExecutionSection(
                     deployment: deployment,
                     isNetworkOptedOut: isNetworkOptedOut,
@@ -90,11 +69,12 @@ struct ChatControlsMenu: View {
                     palette: palette
                 )
             }
+            .formStyle(.grouped)
             .navigationTitle("Chat Controls")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .close) {
                         isSheetPresented = false
                     }
                 }
@@ -107,6 +87,7 @@ struct ChatControlsMenu: View {
                 Button("Start Fresh Thread", role: .destructive) {
                     appState.chatViewModel.startFreshConversation()
                     isSheetPresented = false
+                    appState.showToast("Started fresh thread", systemImage: "bubble.left.and.bubble.right")
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
@@ -114,7 +95,7 @@ struct ChatControlsMenu: View {
             }
         }
         .presentationDetents([.medium, .large])
-        .tint(palette.graphiteAccent)
+        .tint(palette.accent)
     }
 
     // MARK: - Sections
@@ -126,9 +107,9 @@ struct ChatControlsMenu: View {
         palette: RivetPalette
     ) -> some View {
         Section {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Image(systemName: deployment.isLocal ? "iphone" : "cloud")
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    Image(systemName: deployment.isLocal ? "iphone" : "cloud.fill")
                         .foregroundStyle(deployment.isLocal ? palette.statusVerified : palette.statusWarning)
                         .accessibilityHidden(true)
                     Text(deployment.isLocal ? "Local On-Device Execution" : "Remote Provider Disclosure")
@@ -148,6 +129,7 @@ struct ChatControlsMenu: View {
                         .rivetTechnicalLTR()
                 }
             }
+            .padding(.vertical, 2)
 
             ForEach(ProviderCatalog.referenceDeployments) { candidate in
                 let isSelected = candidate.id == deployment.id
@@ -156,7 +138,17 @@ struct ChatControlsMenu: View {
                 Button {
                     appState.chatViewModel.selectDeployment(candidate)
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 10) {
+                        Image(systemName: candidate.isLocal ? "cpu" : "sparkles")
+                            .font(.subheadline)
+                            .foregroundStyle(
+                                blockedByOptOut
+                                    ? palette.tertiaryText
+                                    : (candidate.isLocal ? Color.green : Color.blue)
+                            )
+                            .frame(width: 22)
+                            .accessibilityHidden(true)
+
                         VStack(alignment: .leading, spacing: 2) {
                             Text(ChatProviderDisplay.fullName(for: candidate.provider))
                                 .font(.subheadline.weight(isSelected ? .semibold : .regular))
@@ -166,20 +158,22 @@ struct ChatControlsMenu: View {
                                 .foregroundStyle(palette.secondaryText)
                                 .rivetTechnicalLTR()
                         }
+
                         Spacer(minLength: 4)
+
                         if blockedByOptOut {
                             Text("Offline")
                                 .font(.caption2)
                                 .foregroundStyle(palette.tertiaryText)
                         } else if isSelected {
                             Image(systemName: "checkmark")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.graphiteAccent)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.accent)
                         }
                     }
                     .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .tint(palette.primaryText)
                 .disabled(blockedByOptOut)
             }
 
@@ -187,7 +181,13 @@ struct ChatControlsMenu: View {
                 isSheetPresented = false
                 appState.presentedSheet = .providerSetup
             } label: {
-                Label("Configure Provider Credentials (Keychain)…", systemImage: "key")
+                Label {
+                    Text("Configure Provider Credentials")
+                        .foregroundStyle(palette.primaryText)
+                } icon: {
+                    Image(systemName: "key.fill")
+                        .foregroundStyle(.orange)
+                }
             }
         } header: {
             Text("Model & Execution Location")
@@ -204,10 +204,17 @@ struct ChatControlsMenu: View {
         let choices = bindableChat.visibleEffortsForSelectedModel()
 
         Section {
-            Picker("Reasoning Effort", selection: $bindableChat.selectedEffort) {
+            Picker(selection: $bindableChat.selectedEffort) {
                 ForEach(choices, id: \.self) { effort in
                     Text(ChatProviderDisplay.effortTitle(for: effort))
                         .tag(effort)
+                }
+            } label: {
+                Label {
+                    Text("Reasoning Effort")
+                } icon: {
+                    Image(systemName: "brain")
+                        .foregroundStyle(.purple)
                 }
             }
             .onChange(of: appState.chatViewModel.selectedEffort) { _, _ in
@@ -303,7 +310,13 @@ struct ChatControlsMenu: View {
                 isSheetPresented = false
                 appState.presentedSheet = .retainedContext
             } label: {
-                Label("View Retained Context", systemImage: "list.bullet.rectangle.portrait")
+                Label {
+                    Text("View Retained Context")
+                        .foregroundStyle(palette.primaryText)
+                } icon: {
+                    Image(systemName: "list.bullet.rectangle.portrait")
+                        .foregroundStyle(.teal)
+                }
             }
         } header: {
             Text("Context & Usage")
@@ -319,7 +332,6 @@ struct ChatControlsMenu: View {
 
         Section {
             Toggle(
-                "Project Network Opt-Out",
                 isOn: Binding(
                     get: { isNetworkOptedOut },
                     set: { newValue in
@@ -332,20 +344,27 @@ struct ChatControlsMenu: View {
                         }
                     }
                 )
-            )
+            ) {
+                Label {
+                    Text("Project Network Opt-Out")
+                } icon: {
+                    Image(systemName: "wifi.slash")
+                        .foregroundStyle(.indigo)
+                }
+            }
 
             Button {
                 let redacted = appState.chatViewModel.exportRedactedTranscript()
                 UIPasteboard.general.string = redacted
-                redactedExportNotice = "Copied secret-redacted Markdown transcript to pasteboard."
+                appState.showToast("Copied redacted transcript", systemImage: "doc.on.clipboard")
             } label: {
-                Label("Export Redacted Transcript", systemImage: "doc.on.clipboard")
-            }
-
-            if let notice = redactedExportNotice {
-                Text(notice)
-                    .font(.caption)
-                    .foregroundStyle(palette.statusVerified)
+                Label {
+                    Text("Export Redacted Transcript")
+                        .foregroundStyle(palette.primaryText)
+                } icon: {
+                    Image(systemName: "doc.on.clipboard")
+                        .foregroundStyle(.blue)
+                }
             }
 
             Button(role: .destructive) {

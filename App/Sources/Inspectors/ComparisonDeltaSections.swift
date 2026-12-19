@@ -3,8 +3,8 @@ import RivetAnalysis
 import RivetDesignSystem
 import SwiftUI
 
-/// Tab-filtered structured delta sections (ambiguous matches, architectures, dependencies, sections,
-/// symbols, ObjC/Swift APIs, hardening, Info.plist drift, and entitlements).
+/// Native `List` sections rendering tab-filtered comparison deltas: ambiguous matches, sections,
+/// symbols, ObjC/Swift APIs, dependencies, architectures, hardening, Info.plist, and entitlements.
 struct ComparisonSectionsBlock: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -29,29 +29,27 @@ struct ComparisonSectionsBlock: View {
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
-        VStack(alignment: .leading, spacing: 14) {
-            switch tab {
-            case .sizes:
-                ambiguousMatchesSection(palette: palette)
-                sectionDeltasSection(palette: palette)
-                warningsSection(palette: palette)
-            case .apis:
-                ComparisonAPIDeltasSection(report: report, onInspectCoordinate: onInspectCoordinate)
-                symbolDeltasSection(palette: palette)
-            case .dependencies:
-                dependencyDeltasSection(palette: palette)
-                architectureChangesSection(palette: palette)
-            case .plistAndHardening:
-                ComparisonPlistHardeningSection(report: report, onInspectCoordinate: onInspectCoordinate)
-                entitlementDriftSection(palette: palette)
-            }
+        switch tab {
+        case .sizes:
+            sectionDeltasSection(palette: palette)
+            ambiguousMatchesSection(palette: palette)
+            warningsSection(palette: palette)
+        case .apis:
+            ComparisonAPIDeltasSection(report: report, onInspectCoordinate: onInspectCoordinate)
+            symbolDeltasSection(palette: palette)
+        case .dependencies:
+            dependencyDeltasSection(palette: palette)
+            architectureChangesSection(palette: palette)
+        case .plistAndHardening:
+            ComparisonPlistHardeningSection(report: report, onInspectCoordinate: onInspectCoordinate)
+            entitlementDriftSection(palette: palette)
         }
     }
 
     @ViewBuilder
     private func warningsSection(palette: RivetPalette) -> some View {
         if !report.warnings.isEmpty {
-            InspectorSectionCard(title: "Comparison Warnings (\(report.warnings.count))") {
+            Section("Comparison Warnings (\(report.warnings.count))") {
                 ForEach(report.warnings) { warning in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: "\(warning.code) · \(warning.relativePath)")
@@ -59,7 +57,7 @@ struct ComparisonSectionsBlock: View {
                             .foregroundStyle(palette.statusWarning)
                             .rivetTechnicalLTR()
                         Text(warning.message)
-                            .font(.caption)
+                            .font(.subheadline)
                             .foregroundStyle(palette.primaryText)
                     }
                 }
@@ -69,20 +67,14 @@ struct ComparisonSectionsBlock: View {
 
     @ViewBuilder
     private func ambiguousMatchesSection(palette: RivetPalette) -> some View {
-        InspectorSectionCard(
-            title: "Ambiguous Matches",
-            subtitle: "Matched \(report.matchedBinaryPairs) binary pair(s) by (path, architecture)"
-        ) {
-            InspectorBadgePill(
-                text: report.ambiguousMatches.isEmpty ? "None" : "\(report.ambiguousMatches.count) Flagged",
-                tint: report.ambiguousMatches.isEmpty ? palette.statusVerified : palette.statusWarning,
-                systemImage: report.ambiguousMatches.isEmpty ? "checkmark.circle" : "exclamationmark.triangle"
-            )
-        } content: {
+        Section {
             if report.ambiguousMatches.isEmpty {
-                Text("All binary slices paired unambiguously by relative path and architecture.")
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryText)
+                Label(
+                    "All \(report.matchedBinaryPairs) binary pair(s) matched unambiguously.",
+                    systemImage: "checkmark.circle.fill"
+                )
+                .font(.subheadline)
+                .foregroundStyle(palette.statusVerified)
             } else {
                 ForEach(report.ambiguousMatches) { match in
                     VStack(alignment: .leading, spacing: 4) {
@@ -92,13 +84,12 @@ struct ComparisonSectionsBlock: View {
                                 .foregroundStyle(palette.statusWarning)
                                 .rivetTechnicalLTR()
                             Spacer(minLength: 4)
-                            InspectorBadgePill(
-                                text: match.certainty == .observed ? "Observed" : "Inferred",
-                                tint: match.certainty == .observed ? palette.statusVerified : palette.statusWarning
-                            )
+                            if match.certainty == RivetAnalysis.EvidenceCertainty.inferred {
+                                InspectorBadgePill(text: "Inferred", tint: palette.statusWarning)
+                            }
                         }
                         Text(match.reason)
-                            .font(.caption)
+                            .font(.subheadline)
                             .foregroundStyle(palette.primaryText)
                         if !match.baselinePaths.isEmpty {
                             Text(verbatim: "Baseline: \(match.baselinePaths.joined(separator: ", "))")
@@ -115,114 +106,17 @@ struct ComparisonSectionsBlock: View {
                     }
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func architectureChangesSection(palette: RivetPalette) -> some View {
-        InspectorSectionCard(
-            title: "Architecture Changes",
-            subtitle: "\(report.architectureChanges.count) slice change(s)"
-        ) {
-            if report.architectureChanges.isEmpty {
-                Text("No added or removed binary architecture slices.")
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryText)
-            } else {
-                ForEach(report.architectureChanges) { change in
-                    Button {
-                        if let coord = change.candidateCoordinate ?? change.baselineCoordinate {
-                            onInspectCoordinate(
-                                InspectedCoordinateItem(
-                                    title: "\(change.architecture) (\(change.changeKind.rawValue))",
-                                    detail: change.relativePath,
-                                    coordinate: coord
-                                )
-                            )
-                        }
-                    } label: {
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: change.relativePath)
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(palette.primaryText)
-                                    .rivetTechnicalLTR()
-                                Text(verbatim: change.architecture)
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(palette.secondaryText)
-                                    .rivetTechnicalLTR()
-                            }
-                            Spacer(minLength: 6)
-                            InspectorBadgePill(
-                                text: change.changeKind.rawValue.capitalized,
-                                tint: deltaKindTint(change.changeKind, palette: palette)
-                            )
-                        }
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func dependencyDeltasSection(palette: RivetPalette) -> some View {
-        InspectorSectionCard(
-            title: "Dependency Deltas",
-            subtitle: "\(report.dependencyDeltas.count) linked library change(s)"
-        ) {
-            if report.dependencyDeltas.isEmpty {
-                Text("No linked dynamic library additions, removals, or load-kind changes.")
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryText)
-            } else {
-                ForEach(report.dependencyDeltas) { dep in
-                    Button {
-                        if let coord = dep.candidateCoordinate ?? dep.baselineCoordinate {
-                            onInspectCoordinate(
-                                InspectedCoordinateItem(
-                                    title: dep.libraryPath,
-                                    detail: "\(dep.binaryRelativePath) (\(dep.architecture)) · \(dep.changeKind.rawValue)",
-                                    coordinate: coord
-                                )
-                            )
-                        }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 8) {
-                                Text(verbatim: dep.libraryPath)
-                                    .font(.caption.monospaced().weight(.medium))
-                                    .foregroundStyle(palette.primaryText)
-                                    .rivetTechnicalLTR()
-                                Spacer(minLength: 6)
-                                InspectorBadgePill(
-                                    text: dep.changeKind.rawValue.capitalized,
-                                    tint: deltaKindTint(dep.changeKind, palette: palette)
-                                )
-                            }
-                            Text(verbatim: "\(dep.binaryRelativePath) · \(dep.architecture)")
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(palette.secondaryText)
-                                .rivetTechnicalLTR()
-                        }
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+        } header: {
+            Text("Binary Pairing")
         }
     }
 
     @ViewBuilder
     private func sectionDeltasSection(palette: RivetPalette) -> some View {
-        InspectorSectionCard(
-            title: "Section Deltas",
-            subtitle: "\(report.sectionDeltas.count) Mach-O section change(s)"
-        ) {
+        Section("Mach-O Section Deltas (\(report.sectionDeltas.count))") {
             if report.sectionDeltas.isEmpty {
                 Text("No Mach-O segment or section size deltas detected.")
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(palette.secondaryText)
             } else {
                 ForEach(report.sectionDeltas.prefix(40)) { sec in
@@ -240,7 +134,7 @@ struct ComparisonSectionsBlock: View {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 8) {
                                 Text(verbatim: sec.qualifiedSectionName)
-                                    .font(.caption.monospaced().weight(.semibold))
+                                    .font(.footnote.monospaced().weight(.semibold))
                                     .foregroundStyle(palette.primaryText)
                                     .rivetTechnicalLTR()
                                 Spacer(minLength: 6)
@@ -256,9 +150,96 @@ struct ComparisonSectionsBlock: View {
                             .foregroundStyle(palette.secondaryText)
                             .rivetTechnicalLTR()
                         }
-                        .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .tint(palette.primaryText)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func architectureChangesSection(palette: RivetPalette) -> some View {
+        Section("Architecture Changes (\(report.architectureChanges.count))") {
+            if report.architectureChanges.isEmpty {
+                Text("No added or removed binary architecture slices.")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.secondaryText)
+            } else {
+                ForEach(report.architectureChanges) { change in
+                    Button {
+                        if let coord = change.candidateCoordinate ?? change.baselineCoordinate {
+                            onInspectCoordinate(
+                                InspectedCoordinateItem(
+                                    title: "\(change.architecture) (\(change.changeKind.rawValue))",
+                                    detail: change.relativePath,
+                                    coordinate: coord
+                                )
+                            )
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: change.relativePath)
+                                    .font(.footnote.monospaced())
+                                    .foregroundStyle(palette.primaryText)
+                                    .rivetTechnicalLTR()
+                                Text(verbatim: change.architecture)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(palette.secondaryText)
+                                    .rivetTechnicalLTR()
+                            }
+                            Spacer(minLength: 6)
+                            InspectorBadgePill(
+                                text: change.changeKind.rawValue.capitalized,
+                                tint: deltaKindTint(change.changeKind, palette: palette)
+                            )
+                        }
+                    }
+                    .tint(palette.primaryText)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func dependencyDeltasSection(palette: RivetPalette) -> some View {
+        Section("Dependency Deltas (\(report.dependencyDeltas.count))") {
+            if report.dependencyDeltas.isEmpty {
+                Text("No linked dynamic library additions, removals, or load-kind changes.")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.secondaryText)
+            } else {
+                ForEach(report.dependencyDeltas) { dep in
+                    Button {
+                        if let coord = dep.candidateCoordinate ?? dep.baselineCoordinate {
+                            onInspectCoordinate(
+                                InspectedCoordinateItem(
+                                    title: dep.libraryPath,
+                                    detail: "\(dep.binaryRelativePath) (\(dep.architecture)) · \(dep.changeKind.rawValue)",
+                                    coordinate: coord
+                                )
+                            )
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 8) {
+                                Text(verbatim: dep.libraryPath)
+                                    .font(.footnote.monospaced().weight(.medium))
+                                    .foregroundStyle(palette.primaryText)
+                                    .rivetTechnicalLTR()
+                                Spacer(minLength: 6)
+                                InspectorBadgePill(
+                                    text: dep.changeKind.rawValue.capitalized,
+                                    tint: deltaKindTint(dep.changeKind, palette: palette)
+                                )
+                            }
+                            Text(verbatim: "\(dep.binaryRelativePath) · \(dep.architecture)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(palette.secondaryText)
+                                .rivetTechnicalLTR()
+                        }
+                    }
+                    .tint(palette.primaryText)
                 }
             }
         }
@@ -268,13 +249,10 @@ struct ComparisonSectionsBlock: View {
     private func symbolDeltasSection(palette: RivetPalette) -> some View {
         let visibleSymbols = showAllSymbols ? report.symbolDeltas : Array(report.symbolDeltas.prefix(30))
 
-        InspectorSectionCard(
-            title: "Symbol Deltas",
-            subtitle: "\(report.symbolDeltas.count) symbol change(s) · raw & readable names preserved"
-        ) {
+        Section("Symbol Deltas (\(report.symbolDeltas.count))") {
             if report.symbolDeltas.isEmpty {
                 Text("No symbol additions, removals, or stripped-metadata differences.")
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(palette.secondaryText)
             } else {
                 ForEach(visibleSymbols) { sym in
@@ -292,7 +270,7 @@ struct ComparisonSectionsBlock: View {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Text(verbatim: sym.readableName)
-                                    .font(.caption.weight(.medium))
+                                    .font(.footnote.weight(.medium))
                                     .foregroundStyle(palette.primaryText)
                                     .rivetTechnicalLTR()
                                 Spacer(minLength: 6)
@@ -310,17 +288,15 @@ struct ComparisonSectionsBlock: View {
                                 .foregroundStyle(palette.tertiaryText)
                                 .rivetTechnicalLTR()
                         }
-                        .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .tint(palette.primaryText)
                 }
 
                 if report.symbolDeltas.count > 30 {
                     Button(showAllSymbols ? "Show Fewer Symbols" : "Show All \(report.symbolDeltas.count) Symbols") {
                         showAllSymbols.toggle()
                     }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.graphiteAccent)
+                    .foregroundStyle(palette.accent)
                 }
             }
         }
@@ -328,13 +304,10 @@ struct ComparisonSectionsBlock: View {
 
     @ViewBuilder
     private func entitlementDriftSection(palette: RivetPalette) -> some View {
-        InspectorSectionCard(
-            title: "Entitlement Drift",
-            subtitle: "\(report.entitlementDrift.count) key difference(s)"
-        ) {
+        Section("Entitlement Drift (\(report.entitlementDrift.count))") {
             if report.entitlementDrift.isEmpty {
                 Text("No code-signature entitlement differences detected.")
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(palette.secondaryText)
             } else {
                 ForEach(report.entitlementDrift) { drift in
@@ -352,7 +325,7 @@ struct ComparisonSectionsBlock: View {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 8) {
                                 Text(verbatim: drift.entitlementKey)
-                                    .font(.caption.monospaced().weight(.semibold))
+                                    .font(.footnote.monospaced().weight(.semibold))
                                     .foregroundStyle(palette.primaryText)
                                     .rivetTechnicalLTR()
                                 Spacer(minLength: 6)
@@ -366,10 +339,8 @@ struct ComparisonSectionsBlock: View {
                                 .foregroundStyle(palette.secondaryText)
                                 .rivetTechnicalLTR()
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .tint(palette.primaryText)
                 }
             }
         }
@@ -379,15 +350,15 @@ struct ComparisonSectionsBlock: View {
         switch kind {
         case .added: return palette.statusWarning
         case .removed: return palette.statusError
-        case .modified: return palette.graphiteAccent
+        case .modified: return palette.accent
         }
     }
 
     private func symbolKindLabel(_ kind: SymbolDeltaKind) -> String {
         switch kind {
-        case .added: return "Added · Observed"
-        case .removed: return "Removed · Observed"
-        case .strippedMetadata: return "Stripped Metadata · Inferred"
+        case .added: return "Added"
+        case .removed: return "Removed"
+        case .strippedMetadata: return "Stripped · Inferred"
         }
     }
 

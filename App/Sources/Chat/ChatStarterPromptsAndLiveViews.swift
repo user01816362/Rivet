@@ -4,128 +4,142 @@ import RivetCore
 import RivetDesignSystem
 import SwiftUI
 
-/// Empty-thread starter prompt cards (including the flagship Atlas Build 48 → 49 acceptance prompt)
-/// shown before messages exist in the active workspace thread.
+/// Calm, centered Apple-native starter hero shown before messages exist in the active workspace thread.
 struct ChatStarterPromptsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @ScaledMetric(relativeTo: .body) private var contentPadding: CGFloat = 14
+
+    @ScaledMetric(relativeTo: .body) private var cardPadding: CGFloat = 14
+    @ScaledMetric(relativeTo: .body) private var iconCircleSize: CGFloat = 38
 
     let appState: RivetAppState
     let onRunPrompt: (String) -> Void
 
+    private var trimmedSearchQuery: String {
+        appState.chatViewModel.threadSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
-        if !appState.chatViewModel.threadSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("No Matching Messages")
-                    .font(.headline)
-                    .foregroundStyle(palette.primaryText)
-                Text("Try a different search phrase or clear the filter to view the full transcript.")
-                    .font(.footnote)
-                    .foregroundStyle(palette.secondaryText)
-            }
-            .padding(contentPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
+        if !trimmedSearchQuery.isEmpty {
+            ContentUnavailableView.search(text: trimmedSearchQuery)
+                .padding(.vertical, 48)
         } else {
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Ask Rivet About \(appState.workspaceStore.activeProject?.name ?? "Your Project")")
-                        .font(.headline)
+            VStack(spacing: 24) {
+                VStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(palette.accentSubtleFill)
+                            .frame(width: 56, height: 56)
+
+                        Image(systemName: "doc.text.magnifyingglass")
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .accessibilityHidden(true)
+                    }
+
+                    Text("What would you like to investigate?")
+                        .font(.title2.bold())
                         .foregroundStyle(palette.primaryText)
+                        .multilineTextAlignment(.center)
                         .accessibilityAddTraits(.isHeader)
 
-                    Text("Start with an evidence-backed investigation. Every measurement links directly to immutable originals, Mach-O slices, diffs, and reproducible reports.")
-                        .font(.footnote)
+                    Text("Evidence-backed binary analysis, diffs, and reproducible reports.")
+                        .font(.subheadline)
                         .foregroundStyle(palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.center)
                 }
+                .padding(.horizontal, 12)
 
-                starterCard(
-                    title: "Flagship Atlas Build 48 → 49 Investigation",
-                    prompt: AtlasInvestigationWorkflow.defaultGoalPrompt,
-                    systemImage: "arrow.left.arrow.right",
-                    emphasized: true,
-                    palette: palette
-                )
+                VStack(spacing: 10) {
+                    starterCard(
+                        title: "Why did Atlas Build 49 grow?",
+                        subtitle: "Compare sizes, sections, and dependencies",
+                        prompt: AtlasInvestigationWorkflow.defaultGoalPrompt,
+                        systemImage: "chart.bar.doc.horizontal",
+                        iconTint: .blue,
+                        palette: palette
+                    )
 
-                starterCard(
-                    title: "Search Indexed Evidence",
-                    prompt: "Search DebugSymbolsBlob",
-                    systemImage: "magnifyingglass",
-                    emphasized: false,
-                    palette: palette
-                )
+                    starterCard(
+                        title: "Inspect symbols & headers",
+                        subtitle: "Search indexed evidence across both builds",
+                        prompt: "Search DebugSymbolsBlob",
+                        systemImage: "chevron.left.forwardslash.chevron.right",
+                        iconTint: .purple,
+                        palette: palette
+                    )
 
-                starterCard(
-                    title: "Snapshot Working Copy",
-                    prompt: "Create checkpoint",
-                    systemImage: "clock.arrow.circlepath",
-                    emphasized: false,
-                    palette: palette
-                )
-
-                starterCard(
-                    title: "Export Reproducible Bundle",
-                    prompt: "Export report",
-                    systemImage: "doc.text.magnifyingglass",
-                    emphasized: false,
-                    palette: palette
-                )
+                    starterCard(
+                        title: "Export evidence report",
+                        subtitle: "Generate reproducible Markdown & JSONL",
+                        prompt: "Export report",
+                        systemImage: "doc.richtext",
+                        iconTint: .teal,
+                        palette: palette
+                    )
+                }
             }
+            .frame(maxWidth: 540)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 28)
         }
     }
 
     @ViewBuilder
     private func starterCard(
         title: String,
+        subtitle: String,
         prompt: String,
         systemImage: String,
-        emphasized: Bool,
+        iconTint: Color,
         palette: RivetPalette
     ) -> some View {
         Button {
             onRunPrompt(prompt)
         } label: {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: systemImage)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(emphasized ? palette.primaryText : palette.secondaryText)
-                    .frame(width: 22)
-                    .accessibilityHidden(true)
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(iconTint.opacity(colorScheme == .dark ? 0.22 : 0.14))
+                        .frame(width: iconCircleSize, height: iconCircleSize)
 
-                VStack(alignment: .leading, spacing: 4) {
+                    Image(systemName: systemImage)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(iconTint)
+                        .accessibilityHidden(true)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.primaryText)
                         .multilineTextAlignment(.leading)
 
-                    Text(prompt)
+                    Text(subtitle)
                         .font(.footnote)
                         .foregroundStyle(palette.secondaryText)
                         .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Spacer(minLength: 4)
+                Spacer(minLength: 6)
 
                 Image(systemName: "arrow.up.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.tertiaryText)
                     .accessibilityHidden(true)
             }
-            .padding(contentPadding)
+            .padding(cardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.rivetTactile)
     }
 }
 
-/// Separate live-streaming reply and active deterministic step feed kept outside committed rows.
+/// Live-streaming reply and active deterministic step feed kept outside committed rows.
 struct LiveStreamingReplySection: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -138,17 +152,17 @@ struct LiveStreamingReplySection: View {
         let activity = appState.activityViewModel
         let activeTask = activity.tasks.first(where: { $0.id == activity.activeTaskID }) ?? activity.tasks.first
 
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     liveStatusHeading(chat: chat, palette: palette)
                     Spacer(minLength: 4)
-                    liveQuickButtons(palette: palette)
+                    liveQuickButtons
                 }
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     liveStatusHeading(chat: chat, palette: palette)
-                    HStack(spacing: 10) {
-                        liveQuickButtons(palette: palette)
+                    HStack(spacing: 8) {
+                        liveQuickButtons
                     }
                 }
             }
@@ -177,7 +191,7 @@ struct LiveStreamingReplySection: View {
                 )
             }
         }
-        .padding(12)
+        .padding(RivetMetrics.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
     }
@@ -187,6 +201,7 @@ struct LiveStreamingReplySection: View {
         HStack(spacing: 8) {
             ProgressView()
                 .controlSize(.small)
+                .tint(palette.accent)
             Text(chat.isJobRunning ? "Running deterministic investigation…" : "Streaming response…")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(palette.primaryText)
@@ -194,32 +209,32 @@ struct LiveStreamingReplySection: View {
     }
 
     @ViewBuilder
-    private func liveQuickButtons(palette: RivetPalette) -> some View {
+    private var liveQuickButtons: some View {
         if let comparison = appState.workspaceStore.latestComparison {
-            Button("Open comparison") {
+            Button("Comparison") {
                 appState.openInspector(.comparison(comparisonID: comparison.candidateDigest))
             }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(palette.graphiteAccent)
-            .buttonStyle(.plain)
+            .buttonStyle(.glass)
+            .controlSize(.small)
         }
 
-        Button("View task log") {
+        Button("Task Log") {
             appState.presentedSheet = .activityCenter
         }
-        .font(.caption.weight(.medium))
-        .foregroundStyle(palette.graphiteAccent)
-        .buttonStyle(.plain)
+        .buttonStyle(.glass)
+        .controlSize(.small)
     }
 }
 
-/// Strip displaying queued follow-up prompts waiting to execute after the current turn or job finishes.
+/// Compact floating expandable pill displaying queued follow-up prompts waiting for the current turn.
 struct QueuedFollowUpsStrip: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @ScaledMetric(relativeTo: .body) private var contentPadding: CGFloat = 14
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let appState: RivetAppState
+
+    @State private var isExpanded = false
 
     private struct QueuedItem: Identifiable {
         let index: Int
@@ -233,41 +248,65 @@ struct QueuedFollowUpsStrip: View {
             QueuedItem(index: $0.offset, text: $0.element)
         }
 
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Queued Follow-Ups (\(items.count))")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.secondaryText)
-
-            ForEach(items) { item in
-                HStack(spacing: 8) {
-                    Text(item.text)
-                        .font(.footnote)
-                        .foregroundStyle(palette.primaryText)
-                        .lineLimit(2)
-                    Spacer(minLength: 4)
-                    Button {
-                        if item.index < appState.chatViewModel.queuedFollowUps.count {
-                            appState.chatViewModel.queuedFollowUps.remove(at: item.index)
-                            appState.chatViewModel.persistSession()
-                        }
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.caption)
-                            .foregroundStyle(palette.tertiaryText)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                        isExpanded.toggle()
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Remove queued follow-up")
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("\(items.count) queued")
+                            .font(.caption.weight(.semibold))
+                            .monospacedDigit()
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background {
-                    RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                        .fill(palette.elevatedSurface)
+                .buttonStyle(.glass)
+                .controlSize(.small)
+                .accessibilityLabel("\(items.count) queued follow-up messages")
+                .accessibilityHint(isExpanded ? "Collapse queued messages" : "Expand queued messages")
+
+                Spacer(minLength: 0)
+            }
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(items) { item in
+                        HStack(spacing: 8) {
+                            Text(item.text)
+                                .font(.footnote)
+                                .foregroundStyle(palette.primaryText)
+                                .lineLimit(2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Button {
+                                if item.index < appState.chatViewModel.queuedFollowUps.count {
+                                    appState.chatViewModel.queuedFollowUps.remove(at: item.index)
+                                    appState.chatViewModel.persistSession()
+                                }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.subheadline)
+                                    .foregroundStyle(palette.tertiaryText)
+                            }
+                            .buttonStyle(.rivetTactile)
+                            .accessibilityLabel("Remove queued follow-up")
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background {
+                            RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
+                                .fill(palette.inputWell)
+                        }
+                    }
                 }
+                .padding(10)
+                .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, contentPadding)
-        .padding(.vertical, 8)
-        .background { palette.surface }
     }
 }

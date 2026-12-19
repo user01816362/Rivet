@@ -4,36 +4,34 @@ import RivetCore
 import RivetDesignSystem
 import SwiftUI
 
-/// Multiline project chat composer supporting multi-file attachments, structured coordinate &
-/// selection context chips, live editable voice dictation drafts (never auto-sent), AI-Off
-/// offline deterministic mode banner, and AX1–AX5 accessible Send / Queue / Stop controls.
+/// Sleek single-row floating Liquid Glass composer supporting multi-file attachments,
+/// structured coordinate & selection context chips, editable voice dictation (never auto-sent),
+/// adaptive offline placeholder, and morphing Mic / Send / Stop controls.
 struct ChatComposerView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @ScaledMetric(relativeTo: .footnote) private var padding: CGFloat = 12
-    @ScaledMetric(relativeTo: .footnote) private var spacing: CGFloat = 8
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @ScaledMetric(relativeTo: .footnote) private var horizontalPadding: CGFloat = 14
+    @ScaledMetric(relativeTo: .footnote) private var verticalSpacing: CGFloat = 8
 
     let appState: RivetAppState
 
+    @Namespace private var composerGlassNS
     @State private var isAttachFileSheetPresented = false
 
     var body: some View {
-        @Bindable var bindableChat = appState.chatViewModel
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
-        let projectName = appState.workspaceStore.activeProject?.name ?? "project"
+        let chat = appState.chatViewModel
 
-        VStack(alignment: .leading, spacing: spacing) {
-            if !appState.aiEnabled {
-                aiOffOfflineBanner(palette: palette)
-            }
-
-            if let toolNote = bindableChat.liveToolActivityNote, !toolNote.isEmpty {
+        VStack(alignment: .leading, spacing: verticalSpacing) {
+            if let toolNote = chat.liveToolActivityNote, !toolNote.isEmpty {
                 toolActivityStrip(toolNote, palette: palette)
             }
 
-            if bindableChat.isDictating {
+            if chat.isDictating {
                 LiveVoiceDictationBanner(appState: appState)
-            } else if let note = bindableChat.dictationStatusNote, !note.isEmpty {
+            } else if let note = chat.dictationStatusNote, !note.isEmpty {
                 dictationNoticeStrip(note, palette: palette)
             }
 
@@ -41,11 +39,11 @@ struct ChatComposerView: View {
                 ChatComposerAttachmentsStrip(appState: appState, palette: palette)
             }
 
-            composerInputRow(projectName: projectName, palette: palette)
+            floatingInputRow(palette: palette)
         }
-        .padding(.horizontal, padding)
-        .padding(.vertical, 10)
-        .background { palette.surface }
+        .padding(.horizontal, horizontalPadding)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
         .sheet(isPresented: $isAttachFileSheetPresented) {
             AttachProjectFileSheet(appState: appState)
         }
@@ -58,115 +56,96 @@ struct ChatComposerView: View {
             || chat.selectedContextExcerpt != nil
     }
 
-    // MARK: - Banners & Structured Context Chips
-
-    @ViewBuilder
-    private func aiOffOfflineBanner(palette: RivetPalette) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "cpu")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.secondaryText)
-                .accessibilityHidden(true)
-
-            Text("AI Off · Deterministic offline comparison, FTS5 search, checkpoints, hex inspection, and reports remain active.")
-                .font(.caption)
-                .foregroundStyle(palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+    private var placeholderText: String {
+        if !appState.aiEnabled {
+            return "Offline analysis · Ask or run a command…"
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                .fill(palette.elevatedSurface)
-        }
+        let projectName = appState.workspaceStore.activeProject?.name ?? "project"
+        return "Ask about \(projectName)…"
     }
+
+    // MARK: - Active Context Strips
 
     @ViewBuilder
     private func toolActivityStrip(_ note: String, palette: RivetPalette) -> some View {
         HStack(spacing: 6) {
             ProgressView()
                 .controlSize(.mini)
+                .tint(palette.accent)
             Text(note)
-                .font(.caption2.weight(.medium))
+                .font(.caption.weight(.medium))
                 .foregroundStyle(palette.secondaryText)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background {
-            Capsule(style: .continuous)
-                .fill(palette.elevatedSurface)
-        }
+        .rivetQuietChip()
     }
 
     @ViewBuilder
     private func dictationNoticeStrip(_ note: String, palette: RivetPalette) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Text(note)
                 .font(.caption)
                 .foregroundStyle(palette.secondaryText)
-            Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
             Button {
                 appState.chatViewModel.dictationStatusNote = nil
             } label: {
-                Image(systemName: "xmark")
-                    .font(.caption2)
+                Image(systemName: "xmark.circle.fill")
+                    .font(.subheadline)
                     .foregroundStyle(palette.tertiaryText)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.rivetTactile)
             .accessibilityLabel("Dismiss dictation notice")
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .rivetSurfaceCard(cornerRadius: RivetMetrics.innerCornerRadius)
     }
 
-    // MARK: - Input & Accessible Controls
+    // MARK: - Single-Row Floating Liquid Glass Composer
 
     @ViewBuilder
-    private func composerInputRow(projectName: String, palette: RivetPalette) -> some View {
+    private func floatingInputRow(palette: RivetPalette) -> some View {
         @Bindable var bindableChat = appState.chatViewModel
+        let hasDraft = !bindableChat.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let isBusy = bindableChat.isGenerating || bindableChat.isJobRunning
+        let inputShape = RoundedRectangle(cornerRadius: RivetMetrics.composerCornerRadius, style: .continuous)
 
-        VStack(alignment: .leading, spacing: 8) {
-            TextField(
-                "Ask about \(projectName)…",
-                text: $bindableChat.composerText,
-                axis: .vertical
-            )
-            .font(.body)
-            .lineLimit(1...6)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background {
-                RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                    .fill(palette.elevatedSurface)
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                    .strokeBorder(palette.hairline, lineWidth: contrast == .increased ? 1.25 : 0.75)
-            }
+        GlassEffectContainer(spacing: 10) {
+            HStack(alignment: .bottom, spacing: 10) {
+                attachMenu(palette: palette)
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    leadingComposerControls(palette: palette)
-                    Spacer(minLength: 4)
-                    trailingComposerControls(palette: palette)
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 10) {
-                        leadingComposerControls(palette: palette)
-                    }
-                    HStack(spacing: 8) {
-                        trailingComposerControls(palette: palette)
+                TextField(
+                    placeholderText,
+                    text: $bindableChat.composerText,
+                    axis: .vertical
+                )
+                .font(.body)
+                .lineLimit(1...5)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 11)
+                .frame(minHeight: 44)
+                .glassEffect(.regular, in: inputShape)
+                .overlay {
+                    if contrast == .increased {
+                        inputShape.strokeBorder(palette.strongHairline, lineWidth: 1)
                     }
                 }
+
+                if hasDraft && isBusy {
+                    stopActionButton(palette: palette)
+                }
+
+                morphingActionButton(hasDraft: hasDraft, isBusy: isBusy, palette: palette)
             }
         }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: hasDraft)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: isBusy)
     }
 
     @ViewBuilder
-    private func leadingComposerControls(palette: RivetPalette) -> some View {
-        let isRecording = appState.chatViewModel.voiceDictation.isRecording
-
+    private func attachMenu(palette: RivetPalette) -> some View {
         Menu {
             Button {
                 isAttachFileSheetPresented = true
@@ -192,96 +171,121 @@ struct ChatComposerView: View {
                 Label("Attach Active Selection", systemImage: "selection.pin.in.out")
             }
         } label: {
-            Label("Attach", systemImage: "plus")
-                .labelStyle(.iconOnly)
-                .font(.callout.weight(.semibold))
+            Image(systemName: "plus")
+                .font(.title3.weight(.medium))
                 .foregroundStyle(palette.primaryText)
-                .frame(minWidth: 32, minHeight: 32)
-                .background {
-                    Circle()
-                        .fill(palette.elevatedSurface)
-                }
+                .frame(width: 24, height: 24)
         }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .frame(minWidth: 44, minHeight: 44)
+        .glassEffectID("attach", in: composerGlassNS)
         .accessibilityLabel("Attach project file or coordinate context")
-
-        Button {
-            Task {
-                if appState.chatViewModel.isDictating && isRecording {
-                    appState.chatViewModel.stopVoiceDictation()
-                } else {
-                    await appState.chatViewModel.startVoiceDictation(
-                        workspace: appState.workspaceStore,
-                        inspector: appState.inspectorViewModel
-                    )
-                }
-            }
-        } label: {
-            Image(systemName: isRecording ? "waveform.circle.fill" : (appState.chatViewModel.isDictating ? "mic.fill" : "mic"))
-                .font(.callout.weight(.medium))
-                .foregroundStyle(
-                    (isRecording || appState.chatViewModel.isDictating) ? palette.statusRunning : palette.primaryText
-                )
-                .frame(minWidth: 32, minHeight: 32)
-                .background {
-                    Circle()
-                        .fill(palette.elevatedSurface)
-                }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(isRecording ? "Stop voice dictation" : "Start editable voice dictation")
     }
 
     @ViewBuilder
-    private func trailingComposerControls(palette: RivetPalette) -> some View {
+    private func morphingActionButton(
+        hasDraft: Bool,
+        isBusy: Bool,
+        palette: RivetPalette
+    ) -> some View {
         let chat = appState.chatViewModel
-        let hasDraft = !chat.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let isRecording = chat.voiceDictation.isRecording
 
-        if chat.isGenerating {
+        if hasDraft {
             Button {
                 Task {
-                    await chat.stopGeneration(activity: appState.activityViewModel)
+                    await chat.sendPrompt(
+                        workspace: appState.workspaceStore,
+                        activity: appState.activityViewModel,
+                        inspector: appState.inspectorViewModel,
+                        aiEnabled: appState.aiEnabled
+                    )
                 }
             } label: {
-                Label("Stop Gen", systemImage: "stop.circle")
-                    .font(.caption.weight(.semibold))
+                Image(systemName: isBusy ? "text.append" : "arrow.up")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 24, height: 24)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-        }
-
-        if chat.isJobRunning {
-            Button(role: .destructive) {
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.circle)
+            .tint(palette.accent)
+            .frame(minWidth: 44, minHeight: 44)
+            .glassEffectID("action", in: composerGlassNS)
+            .accessibilityLabel(isBusy ? "Queue follow-up message" : "Send message")
+        } else if isBusy {
+            stopActionButton(palette: palette)
+                .glassEffectID("action", in: composerGlassNS)
+        } else {
+            Button {
                 Task {
-                    await chat.stopJob(activity: appState.activityViewModel)
+                    if chat.isDictating && isRecording {
+                        chat.stopVoiceDictation()
+                    } else {
+                        await chat.startVoiceDictation(
+                            workspace: appState.workspaceStore,
+                            inspector: appState.inspectorViewModel
+                        )
+                    }
                 }
             } label: {
-                Label("Stop Job", systemImage: "xmark.octagon")
-                    .font(.caption.weight(.semibold))
+                Image(systemName: isRecording ? "waveform.circle.fill" : (chat.isDictating ? "mic.fill" : "mic"))
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(isRecording ? palette.statusError : palette.secondaryText)
+                    .symbolEffect(.pulse, isActive: isRecording && !reduceMotion)
+                    .frame(width: 24, height: 24)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .frame(minWidth: 44, minHeight: 44)
+            .glassEffectID("action", in: composerGlassNS)
+            .accessibilityLabel(isRecording ? "Stop voice dictation" : "Start editable voice dictation")
         }
+    }
+
+    @ViewBuilder
+    private func stopActionButton(palette: RivetPalette) -> some View {
+        let chat = appState.chatViewModel
 
         Button {
             Task {
-                await chat.sendPrompt(
-                    workspace: appState.workspaceStore,
-                    activity: appState.activityViewModel,
-                    inspector: appState.inspectorViewModel,
-                    aiEnabled: appState.aiEnabled
-                )
+                if chat.isGenerating {
+                    await chat.stopGeneration(activity: appState.activityViewModel)
+                } else {
+                    await chat.stopJob(activity: appState.activityViewModel)
+                }
             }
         } label: {
-            Label(
-                (chat.isGenerating || chat.isJobRunning) ? "Queue" : "Send",
-                systemImage: (chat.isGenerating || chat.isJobRunning) ? "text.append" : "arrow.up"
-            )
-            .font(.footnote.weight(.semibold))
+            Image(systemName: "stop.fill")
+                .font(.subheadline.weight(.semibold))
+                .frame(width: 24, height: 24)
         }
-        .buttonStyle(.borderedProminent)
-        .tint(palette.graphiteAccent)
-        .controlSize(.small)
-        .disabled(!hasDraft)
+        .buttonStyle(.glassProminent)
+        .buttonBorderShape(.circle)
+        .tint(palette.statusError)
+        .frame(minWidth: 44, minHeight: 44)
+        .contextMenu {
+            if chat.isGenerating {
+                Button {
+                    Task {
+                        await chat.stopGeneration(activity: appState.activityViewModel)
+                    }
+                } label: {
+                    Label("Stop Generation Only", systemImage: "stop.circle")
+                }
+            }
+            if chat.isJobRunning {
+                Button(role: .destructive) {
+                    Task {
+                        await chat.stopJob(activity: appState.activityViewModel)
+                    }
+                } label: {
+                    Label("Stop Active Job", systemImage: "xmark.octagon")
+                }
+            }
+        }
+        .accessibilityLabel(chat.isGenerating ? "Stop response generation" : "Stop active job")
+        .accessibilityHint("Long-press for Stop Generation or Stop Active Job options.")
     }
 
     // MARK: - Attachment Actions

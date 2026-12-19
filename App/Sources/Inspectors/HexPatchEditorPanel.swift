@@ -1,10 +1,47 @@
 import Foundation
+import RivetAnalysis
+import RivetCore
 import RivetDesignSystem
 import RivetWorkbench
 import SwiftUI
 
-/// Reversible scratch-copy binary editor panel displaying dry-run `BinaryPatchPreview`,
-/// explicit code-signature impact warnings, scratch apply receipts, and byte-identical restore.
+/// Native modal sheet hosting `HexPatchEditorPanel` with scratch-copy confirmation dialog.
+struct HexPatchSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let inspector: InspectorViewModel
+
+    @State private var pendingApplyPreview: BinaryPatchPreview? = nil
+
+    var body: some View {
+        NavigationStack {
+            HexPatchEditorPanel(inspector: inspector) { validPreview in
+                pendingApplyPreview = validPreview
+            }
+            .navigationTitle("Scratch Binary Patch")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .close) { dismiss() }
+                }
+            }
+            .confirmationDialog(
+                "Apply Patch to Scratch Copy?",
+                item: $pendingApplyPreview
+            ) { _ in
+                Button("Write Scratch Copy") {
+                    Task { await inspector.applyScratchBinaryPatch() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { preview in
+                Text("Writes strictly to Changes/BinaryScratch/ with an immutable .rivet_backup. \(preview.signatureImpactWarning)")
+            }
+        }
+    }
+}
+
+/// Reversible scratch-copy binary editor built on native `List(.insetGrouped)`, displaying
+/// dry-run `BinaryPatchPreview`, code-signature impact warnings, scratch receipts, and restore.
 struct HexPatchEditorPanel: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -16,101 +53,87 @@ struct HexPatchEditorPanel: View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
         @Bindable var vm = inspector
 
-        InspectorSectionCard(
-            title: "Reversible Scratch Binary Editor",
-            subtitle: "Fixed-size version label edit in scratch copy · Originals untouched"
-        ) {
-            Text("Inspect and validate a fixed-size label replacement (e.g. RIVET_MATH_VER=1.0.0 → 1.0.1 or ATLAS_VER=49.0.0 → 49.0.1). Size changes, stale bytes, encrypted slices, and overlapping spans are rejected automatically.")
-                .font(.caption)
-                .foregroundStyle(palette.secondaryText)
-
-            VStack(alignment: .leading, spacing: 6) {
+        List {
+            Section {
                 HStack(spacing: 8) {
                     TextField("Fixed-size replacement label", text: $vm.patchVersionLabel)
-                        .font(.caption.monospaced())
+                        .font(.body.monospaced())
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
                         .rivetTechnicalLTR()
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background {
-                            RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                                .fill(palette.elevatedSurface)
-                        }
 
                     Text("\(vm.patchVersionLabel.utf8.count) B")
-                        .font(.caption2.monospacedDigit())
+                        .font(.caption.monospacedDigit())
                         .foregroundStyle(palette.secondaryText)
                 }
 
                 ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        presetChip("RIVET_MATH_VER=1.0.1", palette: palette)
-                        presetChip("ATLAS_VER=49.0.1", palette: palette)
+                    HStack(spacing: 8) {
+                        presetChip("RIVET_MATH_VER=1.0.1")
+                        presetChip("ATLAS_VER=49.0.1")
                     }
+                    .padding(.vertical, 2)
                 }
                 .scrollIndicators(.hidden)
-            }
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    patchActionButtons(palette: palette)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        patchActionButtons(palette: palette)
+                    }
+                    VStack(spacing: 8) {
+                        patchActionButtons(palette: palette)
+                    }
                 }
-                VStack(spacing: 8) {
-                    patchActionButtons(palette: palette)
-                }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            } header: {
+                Text("Fixed-Size Label Replacement")
+            } footer: {
+                Text("Writes strictly to a scratch copy in Changes/BinaryScratch/. Originals are never modified; size changes, stale bytes, encrypted slices, and overlapping spans are rejected automatically.")
             }
 
             if let preview = vm.patchPreview {
-                patchPreviewBlock(preview, palette: palette)
+                patchPreviewSection(preview, palette: palette)
             }
 
             if let receipt = vm.lastPatchReceipt {
-                patchReceiptBlock(receipt, palette: palette)
+                patchReceiptSection(receipt, palette: palette)
             }
 
             if let restoreMessage = vm.lastPatchRestoreMessage {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .foregroundStyle(palette.statusVerified)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Byte-Identical Verified")
-                            .font(.caption.weight(.semibold))
+                Section("Restore Verification") {
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark.seal.fill")
                             .foregroundStyle(palette.statusVerified)
-                        Text(restoreMessage)
-                            .font(.caption2)
-                            .foregroundStyle(palette.primaryText)
-                            .rivetTechnicalLTR()
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Byte-Identical Verified")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.statusVerified)
+                            Text(restoreMessage)
+                                .font(.caption)
+                                .foregroundStyle(palette.primaryText)
+                                .rivetTechnicalLTR()
+                        }
                     }
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background {
-                    RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                        .fill(palette.statusVerified.opacity(colorScheme == .dark ? 0.16 : 0.10))
                 }
             }
         }
+        .listStyle(.insetGrouped)
+        .scrollEdgeEffectStyle(.soft, for: .all)
     }
 
     @ViewBuilder
-    private func presetChip(_ label: String, palette: RivetPalette) -> some View {
+    private func presetChip(_ label: String) -> some View {
         Button {
             inspector.patchVersionLabel = label
         } label: {
             Text(verbatim: label)
                 .font(.caption2.monospaced())
-                .foregroundStyle(palette.primaryText)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background {
-                    Capsule(style: .continuous)
-                        .fill(palette.elevatedSurface)
-                }
                 .rivetTechnicalLTR()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glass)
+        .controlSize(.small)
     }
 
     @ViewBuilder
@@ -119,10 +142,9 @@ struct HexPatchEditorPanel: View {
             Task { await inspector.previewFixedSizeVersionPatch() }
         } label: {
             Label("Preview Patch", systemImage: "eye")
-                .font(.caption.weight(.semibold))
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.glass)
 
         Button {
             if let preview = inspector.patchPreview, preview.isValid {
@@ -130,21 +152,20 @@ struct HexPatchEditorPanel: View {
             }
         } label: {
             Label("Apply to Scratch Copy", systemImage: "doc.badge.gearshape")
-                .font(.caption.weight(.semibold))
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
-        .tint(palette.graphiteAccent)
+        .buttonStyle(.glassProminent)
+        .tint(palette.accent)
         .disabled(inspector.patchPreview?.isValid != true)
     }
 
     @ViewBuilder
-    private func patchPreviewBlock(_ preview: BinaryPatchPreview, palette: RivetPalette) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+    private func patchPreviewSection(_ preview: BinaryPatchPreview, palette: RivetPalette) -> some View {
+        Section("Patch Preview") {
             HStack {
-                Text("Patch Preview")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.primaryText)
+                Text("Validation")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.secondaryText)
                 Spacer(minLength: 4)
                 InspectorBadgePill(
                     text: preview.isValid ? "Valid Fixed-Size Patch" : "Rejected",
@@ -163,7 +184,7 @@ struct HexPatchEditorPanel: View {
             ForEach(preview.entries) { entry in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: "\(entry.label) @ \(InspectorFormatting.hex(entry.fileOffset))")
-                        .font(.caption2.monospaced().weight(.semibold))
+                        .font(.caption.monospaced().weight(.semibold))
                         .foregroundStyle(palette.primaryText)
                     Text(verbatim: "Expected:    \(describeBytes(entry.expectedBytes))")
                         .font(.caption2.monospaced())
@@ -175,14 +196,9 @@ struct HexPatchEditorPanel: View {
                 .rivetTechnicalLTR()
             }
 
-            HStack(alignment: .top, spacing: 6) {
-                Image(systemName: "exclamationmark.shield.fill")
-                    .foregroundStyle(palette.statusWarning)
-                    .accessibilityHidden(true)
-                Text(preview.signatureImpactWarning)
-                    .font(.caption2)
-                    .foregroundStyle(palette.statusWarning)
-            }
+            Label(preview.signatureImpactWarning, systemImage: "exclamationmark.shield.fill")
+                .font(.caption)
+                .foregroundStyle(palette.statusWarning)
 
             if !preview.isValid, let reason = preview.rejectionReason {
                 Text(reason)
@@ -190,20 +206,15 @@ struct HexPatchEditorPanel: View {
                     .foregroundStyle(palette.statusError)
             }
         }
-        .padding(10)
-        .background {
-            RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                .fill(palette.elevatedSurface.opacity(0.7))
-        }
     }
 
     @ViewBuilder
-    private func patchReceiptBlock(_ receipt: BinaryPatchReceipt, palette: RivetPalette) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+    private func patchReceiptSection(_ receipt: BinaryPatchReceipt, palette: RivetPalette) -> some View {
+        Section("Scratch Copy Receipt") {
             HStack {
-                Text("Scratch Copy Receipt")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.primaryText)
+                Text("Code Signature")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.secondaryText)
                 Spacer(minLength: 4)
                 InspectorBadgePill(
                     text: receipt.signatureInvalidated ? "Signature Invalidated" : "Verified",
@@ -227,15 +238,9 @@ struct HexPatchEditorPanel: View {
                 Task { await inspector.restoreLastBinaryPatch() }
             } label: {
                 Label("Restore & Verify Hash", systemImage: "arrow.uturn.backward.circle")
-                    .font(.caption.weight(.semibold))
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
-        }
-        .padding(10)
-        .background {
-            RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                .fill(palette.elevatedSurface.opacity(0.7))
+            .buttonStyle(.glass)
         }
     }
 
@@ -247,5 +252,131 @@ struct HexPatchEditorPanel: View {
             return "\"\(text)\" [\(hex)]"
         }
         return "[\(hex)]"
+    }
+}
+
+/// Compact popover surfacing file size, read-only status, offset/page info, and Mach-O slice metadata.
+struct HexInfoPopoverView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.locale) private var locale
+
+    let activePath: String
+    let page: HexPage?
+    let hexOffset: UInt64
+    let matchedSlice: MachOSliceReport?
+
+    var body: some View {
+        let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
+        let totalBytes = page?.totalFileSize ?? 0
+        let pageCount = page?.bytes.count ?? 0
+        let isOriginal = activePath.hasPrefix("\(WorkspaceFolder.originals.rawValue)/")
+        let isUnpacked = activePath.hasPrefix("/")
+        let statusLabel = isOriginal ? "Read-Only Original" : (isUnpacked ? "Unpacked Binary" : "Workspace File")
+
+        NavigationStack {
+            List {
+                Section("Binary Metadata") {
+                    InspectorKeyValueRow(label: "Status", value: statusLabel)
+                    InspectorKeyValueRow(
+                        label: "File Size",
+                        value: InspectorFormatting.formatBytes(totalBytes, locale: locale)
+                    )
+                    InspectorKeyValueRow(
+                        label: "File Offset",
+                        value: "\(InspectorFormatting.hex(hexOffset)) (\(pageCount) B)",
+                        isTechnicalLTR: true
+                    )
+                    if let baseVM = page?.baseVMAddress {
+                        InspectorKeyValueRow(
+                            label: "Virtual Address",
+                            value: InspectorFormatting.paddedHex(baseVM, width: 8),
+                            isTechnicalLTR: true
+                        )
+                    }
+                    if let slice = matchedSlice {
+                        InspectorKeyValueRow(label: "Architecture", value: slice.architecture, isTechnicalLTR: true)
+                        if let uuid = slice.uuid {
+                            InspectorKeyValueRow(label: "LC_UUID", value: uuid, isTechnicalLTR: true)
+                        }
+                    }
+                }
+
+                if isOriginal {
+                    Section {
+                        Text("Originals/ is immutable. Any binary patch executes strictly inside Changes/BinaryScratch/.")
+                            .font(.caption)
+                            .foregroundStyle(palette.statusWarning)
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("Binary Info")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .frame(minWidth: 300, minHeight: 280)
+    }
+}
+
+/// Pure helpers locating Mach-O slice metadata and mapping virtual addresses for Hex & Disasm navigation.
+enum HexSliceResolver {
+    static func matchSlice(
+        activePath: String,
+        inventories: [String: ArtifactInventory],
+        baseVMAddress: UInt64?
+    ) -> MachOSliceReport? {
+        let filename = (activePath as NSString).lastPathComponent
+        if let scopedEntry = inventories.first(where: { digest, _ in
+            !digest.isEmpty && activePath.contains("/\(digest)/")
+        }) {
+            let scopedBinaries = scopedEntry.value.binaries
+            if let suffixMatch = scopedBinaries.first(where: {
+                activePath.hasSuffix("/\($0.relativePath)") || $0.relativePath == activePath
+            }), let slice = suffixMatch.slices.first {
+                return slice
+            }
+            if let byName = scopedBinaries.first(where: {
+                ($0.relativePath as NSString).lastPathComponent == filename
+            }), let slice = byName.slices.first {
+                return slice
+            }
+        }
+        let allBinaries = inventories.values.flatMap(\.binaries)
+        if let exact = allBinaries.first(where: {
+            $0.relativePath == activePath || activePath.hasSuffix("/\($0.relativePath)")
+        }), let slice = exact.slices.first {
+            return slice
+        }
+        if let byName = allBinaries.first(where: {
+            ($0.relativePath as NSString).lastPathComponent == filename
+        }), let slice = byName.slices.first {
+            return slice
+        }
+        if let baseVM = baseVMAddress {
+            for binary in allBinaries {
+                if let slice = binary.slices.first(where: { $0.fileOffset(forVMAddress: baseVM) != nil }) {
+                    return slice
+                }
+            }
+        }
+        return nil
+    }
+
+    static func resolveFileOffset(
+        forVMAddress targetVM: UInt64,
+        slice: MachOSliceReport?,
+        page: HexPage?
+    ) -> UInt64? {
+        if let mapped = slice?.absoluteFileOffset(forVMAddress: targetVM) {
+            return mapped
+        }
+        if let page, let baseVM = page.baseVMAddress {
+            let delta = Int64(bitPattern: targetVM) &- Int64(bitPattern: baseVM)
+            let (candidate, overflow) = Int64(bitPattern: page.offset).addingReportingOverflow(delta)
+            if !overflow, candidate >= 0, UInt64(candidate) < page.totalFileSize {
+                return UInt64(candidate)
+            }
+        }
+        return nil
     }
 }

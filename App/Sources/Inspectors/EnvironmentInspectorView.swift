@@ -4,7 +4,7 @@ import RivetEnvironment
 import SwiftUI
 
 /// Environment planner, retention policy controller, verified ARM64 Linux catalog,
-/// and crash-recoverable lease/cleanup workbench implementing `AGENT-OS.md`.
+/// and crash-recoverable lease/cleanup workbench built on native `List(.insetGrouped)`.
 struct EnvironmentInspectorView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -32,35 +32,41 @@ struct EnvironmentInspectorView: View {
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                plannerCard(palette: palette)
-                retentionControlsCard(palette: palette)
+        List {
+            plannerSection(palette: palette)
+            retentionControlsSection(palette: palette)
 
-                if let status = inspector.lastStatusMessage, !status.isEmpty {
-                    Text(status)
-                        .font(.caption)
+            if let status = inspector.lastStatusMessage, !status.isEmpty {
+                Section {
+                    Label(status, systemImage: "checkmark.circle.fill")
+                        .font(.footnote)
                         .foregroundStyle(palette.statusVerified)
                 }
-                if let error = inspector.lastError, !error.isEmpty {
-                    Text(error)
-                        .font(.caption)
+            }
+
+            if let error = inspector.lastError, !error.isEmpty {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
                         .foregroundStyle(palette.statusError)
                 }
-
-                EnvironmentCatalogAndLeasesSection(inspector: inspector) { lease in
-                    leaseToCleanup = lease
-                }
             }
-            .padding()
+
+            EnvironmentCatalogAndLeasesSection(inspector: inspector) { lease in
+                leaseToCleanup = lease
+            }
         }
-        .background { palette.canvas.ignoresSafeArea() }
+        .listStyle(.insetGrouped)
+        .scrollEdgeEffectStyle(.soft, for: .all)
         .navigationTitle("Environments & Storage")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    Task { await inspector.reconcileEnvironmentsOnLaunch() }
+                    Task {
+                        await inspector.reconcileEnvironmentsOnLaunch()
+                        appState.showToast("Reconciled environment leases")
+                    }
                 } label: {
                     Label("Reconcile", systemImage: "arrow.triangle.2.circlepath")
                 }
@@ -84,38 +90,20 @@ struct EnvironmentInspectorView: View {
     }
 
     @ViewBuilder
-    private func plannerCard(palette: RivetPalette) -> some View {
-        InspectorSectionCard(
-            title: "Minimum Environment Planner",
-            subtitle: "Selects the smallest compatible backend without silent substitution"
-        ) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(requirementLabels, id: \.id) { option in
-                        let selected = inspector.selectedEnvRequirementKind == option.id
-                        Button {
-                            inspector.selectedEnvRequirementKind = option.id
-                            Task { await inspector.evaluateEnvironmentPlan() }
-                        } label: {
-                            Text(option.title)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(selected ? palette.canvas : palette.primaryText)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background {
-                                    Capsule(style: .continuous)
-                                        .fill(selected ? palette.graphiteAccent : palette.elevatedSurface)
-                                }
-                        }
-                        .buttonStyle(.plain)
-                    }
+    private func plannerSection(palette: RivetPalette) -> some View {
+        @Bindable var vm = inspector
+
+        Section {
+            Picker("Task Requirement", selection: $vm.selectedEnvRequirementKind) {
+                ForEach(requirementLabels, id: \.id) { option in
+                    Text(option.title).tag(option.id)
                 }
             }
-            .scrollIndicators(.hidden)
+            .onChange(of: vm.selectedEnvRequirementKind) { _, _ in
+                Task { await inspector.evaluateEnvironmentPlan() }
+            }
 
             if let decision = inspector.latestEnvPlan {
-                Divider().overlay { palette.hairline }
-
                 HStack(spacing: 8) {
                     Text(decision.selectedBackend.displayName)
                         .font(.subheadline.weight(.semibold))
@@ -129,8 +117,8 @@ struct EnvironmentInspectorView: View {
                 }
 
                 Text(decision.oneSentenceRationale)
-                    .font(.caption)
-                    .foregroundStyle(palette.primaryText)
+                    .font(.footnote)
+                    .foregroundStyle(palette.secondaryText)
 
                 InspectorKeyValueRow(
                     label: "Network Required",
@@ -144,9 +132,6 @@ struct EnvironmentInspectorView: View {
                     label: "Estimated Peak Storage",
                     value: InspectorFormatting.formatBytes(decision.estimatedPeakBytes, locale: locale)
                 )
-                Text("Peak formula: Remaining Download + Expanded Staging + Private Copy/Write Growth (full-copy fallback budgeted) + Output Staging + 200 MiB Safety Reserve + Overlapping Jobs.")
-                    .font(.caption2)
-                    .foregroundStyle(palette.tertiaryText)
 
                 if let image = decision.pinnedImage {
                     InspectorKeyValueRow(
@@ -157,47 +142,39 @@ struct EnvironmentInspectorView: View {
                 }
 
                 if !decision.blockers.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Recorded Blockers")
-                            .font(.caption.weight(.semibold))
+                    ForEach(Array(decision.blockers.enumerated()), id: \.offset) { _, blocker in
+                        Label(blocker, systemImage: "exclamationmark.triangle")
+                            .font(.caption)
                             .foregroundStyle(palette.statusWarning)
-                        ForEach(Array(decision.blockers.enumerated()), id: \.offset) { _, blocker in
-                            Text("• \(blocker)")
-                                .font(.caption2)
-                                .foregroundStyle(palette.statusWarning)
-                        }
-                    }
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background {
-                        RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                            .fill(palette.statusWarning.opacity(colorScheme == .dark ? 0.16 : 0.10))
                     }
                 }
 
                 Button {
-                    Task { await inspector.provisionPlannedLease() }
+                    Task {
+                        await inspector.provisionPlannedLease()
+                        appState.showToast("Registered durable lease")
+                    }
                 } label: {
                     Label("Register Durable Lease", systemImage: "shippingbox.and.arrow.backward")
-                        .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(palette.graphiteAccent)
+                .buttonStyle(.glassProminent)
+                .tint(palette.accent)
             }
+        } header: {
+            Text("Minimum Environment Planner")
+        } footer: {
+            Text("Peak formula: Remaining Download + Expanded Staging + Private Copy/Write Growth + Output Staging + 200 MiB Safety Reserve + Overlapping Jobs.")
         }
     }
 
     @ViewBuilder
-    private func retentionControlsCard(palette: RivetPalette) -> some View {
-        InspectorSectionCard(
-            title: "Retention Controls",
-            subtitle: "Default: Auto-delete OS after verified export"
-        ) {
+    private func retentionControlsSection(palette: RivetPalette) -> some View {
+        Section {
             Picker("Retention Policy", selection: $retentionSelection) {
-                Text("Auto-delete OS").tag(0)
-                Text("Save Recipe").tag(1)
-                Text("Keep Offline").tag(2)
+                Text("Auto-delete").tag(0)
+                Text("Recipe").tag(1)
+                Text("Offline").tag(2)
                 Text("Keep Until").tag(3)
             }
             .pickerStyle(.segmented)
@@ -212,22 +189,23 @@ struct EnvironmentInspectorView: View {
                     in: Date()...,
                     displayedComponents: [.date, .hourAndMinute]
                 )
-                .font(.caption)
                 .onChange(of: keepUntilDate) { _, _ in
                     applySelectedRetentionPolicy()
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                InspectorKeyValueRow(
-                    label: "Private Task State",
-                    value: privateStateEffect(for: retentionSelection)
-                )
-                InspectorKeyValueRow(
-                    label: "Shared Base Cache",
-                    value: sharedCacheEffect(for: retentionSelection)
-                )
-            }
+            InspectorKeyValueRow(
+                label: "Private Task State",
+                value: privateStateEffect(for: retentionSelection)
+            )
+            InspectorKeyValueRow(
+                label: "Shared Base Cache",
+                value: sharedCacheEffect(for: retentionSelection)
+            )
+        } header: {
+            Text("Retention Controls")
+        } footer: {
+            Text("Default is Auto-delete OS after verified export.")
         }
     }
 
@@ -265,7 +243,7 @@ struct EnvironmentInspectorView: View {
         switch selection {
         case 1: return "Removed after export; lockfile recipe retained"
         case 2: return "Pinned in Application Support; verified via offline restart"
-        case 3: return "Retained until expiry, then collected at next safe opportunity"
+        case 3: return "Retained until expiry, then collected safely"
         default: return "Deleted after verified export; unexported work preserved"
         }
     }
@@ -275,7 +253,7 @@ struct EnvironmentInspectorView: View {
         case 1: return "Stays in evictable Caches (may need network later)"
         case 2: return "Pinned outside Caches so iOS eviction cannot break offline reuse"
         case 3: return "Released when lease expires if no other project pins it"
-        default: return "Released once; collected when no active lease or pin references it"
+        default: return "Released once; collected when no active lease references it"
         }
     }
 }

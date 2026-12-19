@@ -59,15 +59,15 @@ public struct EvidenceLinkItem: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
-/// Compact tappable evidence pill displaying an icon, label, optional monospaced LTR offset/path,
-/// and an explicit Observed vs. Inferred indicator.
+/// Compact tappable evidence pill displaying an accent icon, label, optional monospaced LTR
+/// offset/path, and an explicit Observed vs. Inferred indicator inside a borderless input well.
 public struct EvidenceLinkChip: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     @ScaledMetric(relativeTo: .footnote) private var itemSpacing: CGFloat = 6
     @ScaledMetric(relativeTo: .footnote) private var horizontalPadding: CGFloat = 10
-    @ScaledMetric(relativeTo: .footnote) private var verticalPadding: CGFloat = 6
+    @ScaledMetric(relativeTo: .footnote) private var verticalPadding: CGFloat = 7
 
     private let item: EvidenceLinkItem
     private let action: () -> Void
@@ -98,7 +98,7 @@ public struct EvidenceLinkChip: View {
 
     public var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
-        let strokeWidth: CGFloat = contrast == .increased ? 1.25 : 0.75
+        let shape = RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
 
         Button(action: action) {
             ViewThatFits(in: .horizontal) {
@@ -132,16 +132,16 @@ public struct EvidenceLinkChip: View {
             .padding(.horizontal, horizontalPadding)
             .padding(.vertical, verticalPadding)
             .background {
-                RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                    .fill(palette.elevatedSurface)
+                shape.fill(palette.inputWell)
             }
             .overlay {
-                RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                    .strokeBorder(palette.hairline, lineWidth: strokeWidth)
+                if contrast == .increased {
+                    shape.strokeBorder(palette.hairline, lineWidth: 1)
+                }
             }
-            .clipShape(.rect(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous))
+            .clipShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.rivetTactile)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabelText)
         .accessibilityHint(
@@ -153,8 +153,8 @@ public struct EvidenceLinkChip: View {
     @ViewBuilder
     private func leadingIconAndLabel(palette: RivetPalette) -> some View {
         Image(systemName: item.systemImage)
-            .font(.footnote.weight(.medium))
-            .foregroundStyle(palette.graphiteAccent)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(palette.accent)
             .accessibilityHidden(true)
 
         Text(item.label)
@@ -186,7 +186,7 @@ public struct EvidenceLinkChip: View {
         .padding(.vertical, 2)
         .background {
             Capsule(style: .continuous)
-                .fill(tint.opacity(colorScheme == .dark ? 0.18 : 0.12))
+                .fill(tint.opacity(colorScheme == .dark ? 0.20 : 0.12))
         }
     }
 

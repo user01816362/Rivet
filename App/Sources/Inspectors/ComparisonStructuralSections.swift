@@ -15,9 +15,9 @@ enum ComparisonInspectorTab: String, CaseIterable, Identifiable, Hashable, Senda
     var title: String {
         switch self {
         case .sizes: return "Sizes"
-        case .apis: return "ObjC & Swift APIs"
-        case .dependencies: return "Dependencies"
-        case .plistAndHardening: return "Plist & Hardening"
+        case .apis: return "APIs"
+        case .dependencies: return "Deps"
+        case .plistAndHardening: return "Security"
         }
     }
 
@@ -35,58 +35,14 @@ enum ComparisonInspectorTab: String, CaseIterable, Identifiable, Hashable, Senda
     }
 }
 
-/// Horizontal neutral Graphite comparison tab strip with live delta counts.
-struct ComparisonTabPillStrip: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    let report: BuildComparisonReport
-    @Binding var selectedTab: ComparisonInspectorTab
-
-    var body: some View {
-        let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
-
-        ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                ForEach(ComparisonInspectorTab.allCases) { tab in
-                    let isSelected = selectedTab == tab
-                    let count = tab.badgeCount(in: report)
-                    Button {
-                        selectedTab = tab
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(tab.title)
-                                .font(.caption.weight(.semibold))
-                            if count > 0 {
-                                Text(verbatim: "\(count)")
-                                    .font(.caption2.monospacedDigit().weight(.semibold))
-                                    .opacity(0.85)
-                            }
-                        }
-                        .foregroundStyle(isSelected ? palette.canvas : palette.primaryText)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background {
-                            Capsule(style: .continuous)
-                                .fill(isSelected ? palette.graphiteAccent : palette.elevatedSurface)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .scrollIndicators(.hidden)
-    }
-}
-
-/// Compact neutral Graphite proportional breakdown bar showing relative category growth
-/// (or candidate size shares when deltas are zero) directly above `SizeDeltaTableCard`.
+/// Compact proportional breakdown bar showing relative category growth (or candidate size shares
+/// when deltas are zero) embedded directly inside the Comparison hero section.
 struct ComparisonCategoryGrowthBar: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.locale) private var locale
 
-    @ScaledMetric(relativeTo: .caption) private var barHeight: CGFloat = 12
+    @ScaledMetric(relativeTo: .caption) private var barHeight: CGFloat = 10
 
     let rows: [SizeDeltaRow]
 
@@ -151,12 +107,7 @@ struct ComparisonCategoryGrowthBar: View {
         let computed = segments
 
         if !computed.items.isEmpty {
-            InspectorSectionCard(
-                title: computed.showsGrowthShare ? "Relative Category Growth" : "Category Footprint Breakdown",
-                subtitle: computed.showsGrowthShare
-                    ? "Proportional share of expanded byte changes across categories"
-                    : "Proportional share of candidate expanded bytes"
-            ) {
+            VStack(alignment: .leading, spacing: 8) {
                 GeometryReader { proxy in
                     let totalWidth = max(0, proxy.size.width)
                     HStack(spacing: 2) {
@@ -174,11 +125,11 @@ struct ComparisonCategoryGrowthBar: View {
                 .frame(height: barHeight)
                 .background {
                     Capsule(style: .continuous)
-                        .fill(palette.elevatedSurface)
+                        .fill(palette.inputWell)
                 }
 
                 ScrollView(.horizontal) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         ForEach(computed.items) { seg in
                             let pctValue = seg.fraction * 100.0
                             let pct = pctValue.isFinite ? Int(pctValue.rounded()) : 0
@@ -199,17 +150,13 @@ struct ComparisonCategoryGrowthBar: View {
                                         .foregroundStyle(seg.deltaBytes > 0 ? palette.statusWarning : palette.statusVerified)
                                 }
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background {
-                                Capsule(style: .continuous)
-                                    .fill(palette.elevatedSurface)
-                            }
+                            .rivetQuietChip()
                         }
                     }
                 }
                 .scrollIndicators(.hidden)
             }
+            .padding(.vertical, 2)
         }
     }
 
@@ -222,13 +169,13 @@ struct ComparisonCategoryGrowthBar: View {
             let opacity = max(0.45, 1.0 - Double(seg.rank) * 0.14)
             return palette.statusVerified.opacity(opacity)
         }
-        let neutralSteps: [Double] = [0.92, 0.72, 0.56, 0.42, 0.30]
-        let alpha = neutralSteps[min(seg.rank, neutralSteps.count - 1)]
-        return palette.graphiteAccent.opacity(alpha)
+        let accentSteps: [Double] = [0.92, 0.72, 0.56, 0.42, 0.30]
+        let alpha = accentSteps[min(seg.rank, accentSteps.count - 1)]
+        return palette.accent.opacity(alpha)
     }
 }
 
-/// Renders Wave 2A Objective-C API deltas and Swift nominal type structural deltas.
+/// Renders Objective-C API deltas and Swift nominal type structural deltas as native `List` sections.
 struct ComparisonAPIDeltasSection: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -242,23 +189,18 @@ struct ComparisonAPIDeltasSection: View {
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
-        VStack(alignment: .leading, spacing: 14) {
-            objcAPIDeltasCard(palette: palette)
-            swiftTypeDeltasCard(palette: palette)
-        }
+        objcAPIDeltasSection(palette: palette)
+        swiftTypeDeltasSection(palette: palette)
     }
 
     @ViewBuilder
-    private func objcAPIDeltasCard(palette: RivetPalette) -> some View {
+    private func objcAPIDeltasSection(palette: RivetPalette) -> some View {
         let visible = showAllObjC ? report.objcAPIDeltas : Array(report.objcAPIDeltas.prefix(35))
 
-        InspectorSectionCard(
-            title: "Objective-C API Deltas",
-            subtitle: "\(report.objcAPIDeltas.count) class, protocol, category, method, or property change(s)"
-        ) {
+        Section("Objective-C API Deltas (\(report.objcAPIDeltas.count))") {
             if report.objcAPIDeltas.isEmpty {
                 Text("No Objective-C API additions, removals, or modifications detected.")
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(palette.secondaryText)
             } else {
                 ForEach(visible) { delta in
@@ -275,9 +217,9 @@ struct ComparisonAPIDeltasSection: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
-                                InspectorBadgePill(text: delta.symbolKind, tint: palette.graphiteAccent)
+                                InspectorBadgePill(text: delta.symbolKind, tint: palette.accent)
                                 Text(verbatim: delta.identifier)
-                                    .font(.caption.monospaced().weight(.semibold))
+                                    .font(.footnote.monospaced().weight(.semibold))
                                     .foregroundStyle(palette.primaryText)
                                     .rivetTechnicalLTR()
                                 Spacer(minLength: 4)
@@ -297,37 +239,28 @@ struct ComparisonAPIDeltasSection: View {
                                 .foregroundStyle(palette.tertiaryText)
                                 .rivetTechnicalLTR()
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
-
-                    if delta.id != visible.last?.id {
-                        Divider().overlay { palette.hairline }
-                    }
+                    .tint(palette.primaryText)
                 }
+
                 if report.objcAPIDeltas.count > 35 {
                     Button(showAllObjC ? "Show Fewer" : "Show All \(report.objcAPIDeltas.count) ObjC Deltas") {
                         showAllObjC.toggle()
                     }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.graphiteAccent)
+                    .foregroundStyle(palette.accent)
                 }
             }
         }
     }
 
     @ViewBuilder
-    private func swiftTypeDeltasCard(palette: RivetPalette) -> some View {
+    private func swiftTypeDeltasSection(palette: RivetPalette) -> some View {
         let visible = showAllSwift ? report.swiftTypeDeltas : Array(report.swiftTypeDeltas.prefix(35))
 
-        InspectorSectionCard(
-            title: "Swift Nominal Type Deltas",
-            subtitle: "\(report.swiftTypeDeltas.count) struct, class, enum, protocol, or actor change(s)"
-        ) {
+        Section("Swift Nominal Type Deltas (\(report.swiftTypeDeltas.count))") {
             if report.swiftTypeDeltas.isEmpty {
                 Text("No Swift nominal type or stored-field structural changes detected.")
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(palette.secondaryText)
             } else {
                 ForEach(visible) { delta in
@@ -346,9 +279,9 @@ struct ComparisonAPIDeltasSection: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
-                                InspectorBadgePill(text: delta.kind.rawValue, tint: palette.graphiteAccent)
+                                InspectorBadgePill(text: delta.kind.rawValue, tint: palette.accent)
                                 Text(verbatim: delta.typeName)
-                                    .font(.caption.monospaced().weight(.semibold))
+                                    .font(.footnote.monospaced().weight(.semibold))
                                     .foregroundStyle(palette.primaryText)
                                     .rivetTechnicalLTR()
                                 Spacer(minLength: 4)
@@ -368,21 +301,15 @@ struct ComparisonAPIDeltasSection: View {
                                 .foregroundStyle(palette.tertiaryText)
                                 .rivetTechnicalLTR()
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
-
-                    if delta.id != visible.last?.id {
-                        Divider().overlay { palette.hairline }
-                    }
+                    .tint(palette.primaryText)
                 }
+
                 if report.swiftTypeDeltas.count > 35 {
                     Button(showAllSwift ? "Show Fewer" : "Show All \(report.swiftTypeDeltas.count) Swift Deltas") {
                         showAllSwift.toggle()
                     }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.graphiteAccent)
+                    .foregroundStyle(palette.accent)
                 }
             }
         }

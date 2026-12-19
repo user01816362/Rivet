@@ -4,13 +4,13 @@ import RivetCore
 import RivetDesignSystem
 import SwiftUI
 
-/// Reusable neutral Graphite surface card with optional subtitle and trailing header content.
+/// Clean borderless elevated surface card with optional subtitle and trailing header content.
 struct InspectorSectionCard<Trailing: View, Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
 
-    @ScaledMetric(relativeTo: .footnote) private var padding: CGFloat = 12
-    @ScaledMetric(relativeTo: .footnote) private var spacing: CGFloat = 8
+    @ScaledMetric(relativeTo: .footnote) private var padding: CGFloat = 14
+    @ScaledMetric(relativeTo: .footnote) private var spacing: CGFloat = 10
 
     private let title: String
     private let subtitle: String?
@@ -32,7 +32,7 @@ struct InspectorSectionCard<Trailing: View, Content: View>: View {
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: spacing) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: spacing) {
                     headerText(palette: palette)
@@ -44,19 +44,13 @@ struct InspectorSectionCard<Trailing: View, Content: View>: View {
                     trailing
                 }
             }
-            .padding(.horizontal, padding)
-            .padding(.vertical, padding * 0.85)
-            .background { palette.elevatedSurface.opacity(0.6) }
-
-            Divider()
-                .overlay { palette.hairline }
 
             VStack(alignment: .leading, spacing: spacing) {
                 content
             }
-            .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(padding)
         .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
     }
 
@@ -147,7 +141,7 @@ struct InspectorKeyValueRow: View {
     @ViewBuilder
     private func labelView(palette: RivetPalette) -> some View {
         Text(label)
-            .font(.caption)
+            .font(.subheadline)
             .foregroundStyle(palette.secondaryText)
     }
 
@@ -155,14 +149,14 @@ struct InspectorKeyValueRow: View {
     private func valueView(palette: RivetPalette, alignment: TextAlignment) -> some View {
         if isTechnicalLTR {
             Text(verbatim: value)
-                .font(.caption.monospaced())
+                .font(.footnote.monospaced())
                 .foregroundStyle(palette.primaryText)
                 .multilineTextAlignment(alignment)
                 .textSelection(.enabled)
                 .rivetTechnicalLTR()
         } else {
             Text(value)
-                .font(.caption.weight(.medium))
+                .font(.subheadline)
                 .foregroundStyle(palette.primaryText)
                 .multilineTextAlignment(alignment)
         }
@@ -218,53 +212,58 @@ struct EvidenceCoordinateDetailSheet: View {
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
         let coord = item.coordinate
-        let certaintyTint = coord.certainty == .observed ? palette.statusVerified : palette.statusWarning
+        let isObserved = coord.certainty == RivetAnalysis.EvidenceCertainty.observed
+        let certaintyTint = isObserved ? palette.statusVerified : palette.statusWarning
         let canJumpToBinary = appState != nil && (coord.fileOffset != nil || coord.virtualAddress != nil)
 
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    InspectorSectionCard(
-                        title: item.title,
-                        subtitle: "Unambiguous Evidence Coordinate"
-                    ) {
+            List {
+                Section {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(item.title)
+                            .font(.headline)
+                            .foregroundStyle(palette.primaryText)
+                        Spacer(minLength: 8)
                         InspectorBadgePill(
-                            text: coord.certainty == .observed ? "Observed" : "Inferred",
+                            text: isObserved ? "Observed" : "Inferred",
                             tint: certaintyTint,
-                            systemImage: coord.certainty == .observed ? "checkmark.seal" : "questionmark.circle"
+                            systemImage: isObserved ? "checkmark.seal" : "questionmark.circle"
                         )
-                    } content: {
-                        if !item.detail.isEmpty {
-                            Text(verbatim: item.detail)
-                                .font(.footnote)
-                                .foregroundStyle(palette.primaryText)
-                                .textSelection(.enabled)
-                                .rivetTechnicalLTR()
-                        }
-
-                        Divider()
-                            .overlay { palette.hairline }
-
-                        InspectorKeyValueRow(label: "Artifact SHA-256", value: coord.artifactDigest, isTechnicalLTR: true)
-                        InspectorKeyValueRow(label: "Relative Path", value: coord.relativePath, isTechnicalLTR: true)
-                        InspectorKeyValueRow(label: "Architecture", value: coord.architecture ?? "n/a", isTechnicalLTR: true)
-                        InspectorKeyValueRow(label: "Parser Version", value: coord.parserVersion, isTechnicalLTR: true)
-                        InspectorKeyValueRow(
-                            label: "File Offset",
-                            value: coord.fileOffset.map(InspectorFormatting.hex) ?? "Not applicable",
-                            isTechnicalLTR: true
-                        )
-                        InspectorKeyValueRow(
-                            label: "Virtual Address",
-                            value: coord.virtualAddress.map(InspectorFormatting.hex) ?? "Not applicable",
-                            isTechnicalLTR: true
-                        )
-                        if let line = coord.sourceLine {
-                            InspectorKeyValueRow(label: "Source Line", value: "Line \(line)", isTechnicalLTR: true)
-                        }
                     }
 
-                    if canJumpToBinary, let appState {
+                    if !item.detail.isEmpty {
+                        Text(verbatim: item.detail)
+                            .font(.footnote)
+                            .foregroundStyle(palette.secondaryText)
+                            .textSelection(.enabled)
+                            .rivetTechnicalLTR()
+                    }
+                } header: {
+                    Text("Evidence Summary")
+                }
+
+                Section("Coordinate") {
+                    InspectorKeyValueRow(label: "Artifact SHA-256", value: coord.artifactDigest, isTechnicalLTR: true)
+                    InspectorKeyValueRow(label: "Relative Path", value: coord.relativePath, isTechnicalLTR: true)
+                    InspectorKeyValueRow(label: "Architecture", value: coord.architecture ?? "n/a", isTechnicalLTR: true)
+                    InspectorKeyValueRow(label: "Parser Version", value: coord.parserVersion, isTechnicalLTR: true)
+                    InspectorKeyValueRow(
+                        label: "File Offset",
+                        value: coord.fileOffset.map(InspectorFormatting.hex) ?? "Not applicable",
+                        isTechnicalLTR: true
+                    )
+                    InspectorKeyValueRow(
+                        label: "Virtual Address",
+                        value: coord.virtualAddress.map(InspectorFormatting.hex) ?? "Not applicable",
+                        isTechnicalLTR: true
+                    )
+                    if let line = coord.sourceLine {
+                        InspectorKeyValueRow(label: "Source Line", value: "Line \(line)", isTechnicalLTR: true)
+                    }
+                }
+
+                if canJumpToBinary, let appState {
+                    Section("Inspect Binary") {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 10) {
                                 binaryJumpButtons(coord: coord, appState: appState, palette: palette)
@@ -273,6 +272,8 @@ struct EvidenceCoordinateDetailSheet: View {
                                 binaryJumpButtons(coord: coord, appState: appState, palette: palette)
                             }
                         }
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
 
                         if let jumpError {
                             Text(jumpError)
@@ -280,7 +281,9 @@ struct EvidenceCoordinateDetailSheet: View {
                                 .foregroundStyle(palette.statusWarning)
                         }
                     }
+                }
 
+                Section {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 10) {
                             coordinateActionButtons(coord: coord, palette: palette)
@@ -289,15 +292,19 @@ struct EvidenceCoordinateDetailSheet: View {
                             coordinateActionButtons(coord: coord, palette: palette)
                         }
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 }
-                .padding()
             }
-            .background { palette.canvas.ignoresSafeArea() }
+            .listStyle(.insetGrouped)
+            .scrollEdgeEffectStyle(.soft, for: .all)
             .navigationTitle("Evidence Coordinate")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
+                    Button(role: .close) {
+                        dismiss()
+                    }
                 }
             }
         }
@@ -315,7 +322,7 @@ struct EvidenceCoordinateDetailSheet: View {
             Label("Open in Hex", systemImage: "number.square")
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.glass)
         .disabled(isResolvingHex)
 
         Button {
@@ -324,8 +331,8 @@ struct EvidenceCoordinateDetailSheet: View {
             Label("Disassemble Here", systemImage: "cpu")
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
-        .tint(palette.graphiteAccent)
+        .buttonStyle(.glassProminent)
+        .tint(palette.accent)
         .disabled(isResolvingHex)
     }
 
@@ -336,22 +343,24 @@ struct EvidenceCoordinateDetailSheet: View {
                 "\(item.title)\n\(InspectorFormatting.coordinateSummary(coord))\nsha256=\(coord.artifactDigest)"
             )
             didCopy = true
+            appState?.showToast("Copied coordinate")
         } label: {
             Label(didCopy ? "Copied" : "Copy Coordinate", systemImage: didCopy ? "checkmark" : "doc.on.doc")
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.glass)
 
         if let onPin {
             Button {
                 onPin()
                 didPin = true
+                appState?.showToast("Pinned finding")
             } label: {
                 Label(didPin ? "Pinned" : "Pin Finding", systemImage: didPin ? "pin.fill" : "pin")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(palette.graphiteAccent)
+            .buttonStyle(.glassProminent)
+            .tint(palette.accent)
         }
     }
 

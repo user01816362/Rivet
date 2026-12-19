@@ -161,6 +161,54 @@
         }
       }
     },
+    "Advanced" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "متقدم"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Advanced"
+          }
+        }
+      }
+    },
+    "AI & Providers" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الذكاء الاصطناعي والمزودون"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI & Providers"
+          }
+        }
+      }
+    },
+    "AI Assistant" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المساعد الذكي"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI Assistant"
+          }
+        }
+      }
+    },
     "AI Assistant & Providers" : {
       "localizations" : {
         "ar" : {
@@ -241,6 +289,22 @@
         }
       }
     },
+    "APIs" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الواجهات"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "APIs"
+          }
+        }
+      }
+    },
     "Appearance" : {
       "localizations" : {
         "ar" : {
@@ -301,6 +365,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Architecture Changes"
+          }
+        }
+      }
+    },
+    "ARM64" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64"
           }
         }
       }
@@ -369,6 +449,22 @@
         }
       }
     },
+    "Auto-delete" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حذف تلقائي"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-delete"
+          }
+        }
+      }
+    },
     "Auto-delete OS" : {
       "localizations" : {
         "ar" : {
@@ -413,6 +509,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Binary Hardening Posture"
+          }
+        }
+      }
+    },
+    "Binary Info" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "معلومات الملف الثنائي"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Binary Info"
           }
         }
       }
@@ -481,6 +593,54 @@
         }
       }
     },
+    "Build Metadata" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بيانات البناء"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Build Metadata"
+          }
+        }
+      }
+    },
+    "Build Pipeline Stages" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مراحل خط البناء"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Build Pipeline Stages"
+          }
+        }
+      }
+    },
+    "Bundle Summary" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ملخص الحزمة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bundle Summary"
+          }
+        }
+      }
+    },
     "Byte-Identical Verified" : {
       "localizations" : {
         "ar" : {
@@ -513,6 +673,22 @@
         }
       }
     },
+    "Category Breakdown" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تفصيل الفئات"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Category Breakdown"
+          }
+        }
+      }
+    },
     "Category Footprint Breakdown" : {
       "localizations" : {
         "ar" : {
@@ -541,6 +717,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Chat"
+          }
+        }
+      }
+    },
+    "Checkpoints" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نقاط الحفظ"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checkpoints"
           }
         }
       }
@@ -657,6 +849,54 @@
         }
       }
     },
+    "Compare & Inspect Builds" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مقارنة وفحص البناءات"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compare & Inspect Builds"
+          }
+        }
+      }
+    },
+    "Compare Builds" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مقارنة البناءات"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compare Builds"
+          }
+        }
+      }
+    },
+    "Compressed Delta" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فرق الحجم المضغوط"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compressed Delta"
+          }
+        }
+      }
+    },
     "Compressed Size" : {
       "localizations" : {
         "ar" : {
@@ -669,6 +909,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Compressed Size"
+          }
+        }
+      }
+    },
+    "Configure Cloud API Keys Later in Settings" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعداد مفاتيح السحابة لاحقًا في الإعدادات"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configure Cloud API Keys Later in Settings"
+          }
+        }
+      }
+    },
+    "Continue" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "متابعة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue"
           }
         }
       }
@@ -817,6 +1089,22 @@
         }
       }
     },
+    "Default Retention" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الاحتفاظ الافتراضي"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default Retention"
+          }
+        }
+      }
+    },
     "Dependencies" : {
       "localizations" : {
         "ar" : {
@@ -865,6 +1153,70 @@
         }
       }
     },
+    "Developer & MCP" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المطور وMCP"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Developer & MCP"
+          }
+        }
+      }
+    },
+    "Diagnostics & Verification Status" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التشخيص وحالة التحقق"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diagnostics & Verification Status"
+          }
+        }
+      }
+    },
+    "Diff" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الفروقات"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diff"
+          }
+        }
+      }
+    },
+    "Disassemble & Patch Safely" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تفكيك وترقيع بأمان"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disassemble & Patch Safely"
+          }
+        }
+      }
+    },
     "Disassemble Here" : {
       "localizations" : {
         "ar" : {
@@ -893,6 +1245,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Done"
+          }
+        }
+      }
+    },
+    "Edited" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "معدّل"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edited"
           }
         }
       }
@@ -977,6 +1345,22 @@
         }
       }
     },
+    "Expanded Delta" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فرق الحجم غير المضغوط"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expanded Delta"
+          }
+        }
+      }
+    },
     "Expanded Size" : {
       "localizations" : {
         "ar" : {
@@ -989,6 +1373,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Expanded Size"
+          }
+        }
+      }
+    },
+    "Explore Atlas Demo (Build 48 → 49)" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استكشاف عرض Atlas (البناء 48 → 49)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Explore Atlas Demo (Build 48 → 49)"
           }
         }
       }
@@ -1105,6 +1505,22 @@
         }
       }
     },
+    "Find" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بحث"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find"
+          }
+        }
+      }
+    },
     "Find Hex" : {
       "localizations" : {
         "ar" : {
@@ -1117,6 +1533,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Find Hex"
+          }
+        }
+      }
+    },
+    "Find Hex Pattern" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "البحث عن نمط ست عشري"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find Hex Pattern"
           }
         }
       }
@@ -1249,6 +1681,22 @@
         }
       }
     },
+    "Hex Dump" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تفريغ ست عشري"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hex Dump"
+          }
+        }
+      }
+    },
     "Hex Pattern Search" : {
       "localizations" : {
         "ar" : {
@@ -1261,6 +1709,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Hex Pattern Search"
+          }
+        }
+      }
+    },
+    "Hex Viewer" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "العارض الست عشري"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hex Viewer"
           }
         }
       }
@@ -1293,6 +1757,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Immutable Original"
+          }
+        }
+      }
+    },
+    "Import an IPA or Binary…" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استيراد ملف IPA أو ملف ثنائي…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import an IPA or Binary…"
           }
         }
       }
@@ -1361,6 +1841,22 @@
         }
       }
     },
+    "Inspect iOS builds, diff Mach-O binaries, and debug locally." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "افحص بناءات iOS وقارن ملفات Mach-O ونقّح محليًا."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inspect iOS builds, diff Mach-O binaries, and debug locally."
+          }
+        }
+      }
+    },
     "Interrupt" : {
       "localizations" : {
         "ar" : {
@@ -1405,6 +1901,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Jump"
+          }
+        }
+      }
+    },
+    "Jump & Paging" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الانتقال والتنقل بين الصفحات"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jump & Paging"
           }
         }
       }
@@ -1537,6 +2049,38 @@
         }
       }
     },
+    "Local Loopback MCP Bridge" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جسر MCP المحلي (Loopback)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local Loopback MCP Bridge"
+          }
+        }
+      }
+    },
+    "Local MCP Bridge" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جسر MCP المحلي"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local MCP Bridge"
+          }
+        }
+      }
+    },
     "Local Only" : {
       "localizations" : {
         "ar" : {
@@ -1581,6 +2125,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mach-O Inspector"
+          }
+        }
+      }
+    },
+    "Manual Tools Only (AI Off)" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أدوات يدوية فقط (إيقاف الذكاء الاصطناعي)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manual Tools Only (AI Off)"
+          }
+        }
+      }
+    },
+    "Math Library Proof" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إثبات مكتبة الرياضيات"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Math Library Proof"
           }
         }
       }
@@ -1761,6 +2337,38 @@
         }
       }
     },
+    "Offline" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "دون اتصال"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Offline"
+          }
+        }
+      }
+    },
+    "Offline & On-Device (Recommended)" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "دون اتصال وعلى الجهاز (موصى به)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Offline & On-Device (Recommended)"
+          }
+        }
+      }
+    },
     "Open Code Editor" : {
       "localizations" : {
         "ar" : {
@@ -1809,6 +2417,22 @@
         }
       }
     },
+    "Open Workspace Shell" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فتح صدفة مساحة العمل"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Workspace Shell"
+          }
+        }
+      }
+    },
     "Opt-In Local MCP Bridge" : {
       "localizations" : {
         "ar" : {
@@ -1837,6 +2461,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Overview"
+          }
+        }
+      }
+    },
+    "Patch" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ترقيع"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Patch"
           }
         }
       }
@@ -2017,6 +2657,38 @@
         }
       }
     },
+    "Privacy & AI Mode" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الخصوصية ووضع الذكاء الاصطناعي"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Privacy & AI Mode"
+          }
+        }
+      }
+    },
+    "Private, Local-First AI" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ذكاء اصطناعي خاص ومحلي أولًا"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Private, Local-First AI"
+          }
+        }
+      }
+    },
     "Project Network Opt-Out" : {
       "localizations" : {
         "ar" : {
@@ -2065,6 +2737,22 @@
         }
       }
     },
+    "Providers & API Keys" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المزودون ومفاتيح API"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Providers & API Keys"
+          }
+        }
+      }
+    },
     "Providers & Keychain Setup" : {
       "localizations" : {
         "ar" : {
@@ -2109,6 +2797,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Quick Triage"
+          }
+        }
+      }
+    },
+    "Ready to Inspect" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جاهز للفحص"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ready to Inspect"
+          }
+        }
+      }
+    },
+    "Recipe" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "وصفة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recipe"
           }
         }
       }
@@ -2205,6 +2925,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Relative Category Growth"
+          }
+        }
+      }
+    },
+    "Replay Welcome Guide" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعادة عرض دليل الترحيب"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replay Welcome Guide"
           }
         }
       }
@@ -2369,6 +3105,22 @@
         }
       }
     },
+    "Save" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حفظ"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save"
+          }
+        }
+      }
+    },
     "Save Recipe" : {
       "localizations" : {
         "ar" : {
@@ -2401,6 +3153,22 @@
         }
       }
     },
+    "Saved" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "محفوظ"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved"
+          }
+        }
+      }
+    },
     "Schemes" : {
       "localizations" : {
         "ar" : {
@@ -2413,6 +3181,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Schemes"
+          }
+        }
+      }
+    },
+    "Scratch Binary Patch" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ترقيع ثنائي في نسخة مسودة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scratch Binary Patch"
           }
         }
       }
@@ -2461,6 +3245,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Search Scrollback"
+          }
+        }
+      }
+    },
+    "Search scrollback…" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "البحث في السجل الطرفي…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search scrollback…"
+          }
+        }
+      }
+    },
+    "Search symbols, strings, entitlements…" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ابحث في الرموز والنصوص والصلاحيات…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search symbols, strings, entitlements…"
           }
         }
       }
@@ -2541,6 +3357,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sizes"
+          }
+        }
+      }
+    },
+    "Skip" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تخطي"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skip"
           }
         }
       }
@@ -2833,6 +3665,22 @@
         }
       }
     },
+    "Unified Diff" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الفرق الموحّد"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unified Diff"
+          }
+        }
+      }
+    },
     "Unpacked Binary" : {
       "localizations" : {
         "ar" : {
@@ -2925,6 +3773,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "VM Addr"
+          }
+        }
+      }
+    },
+    "Welcome to Rivet" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مرحبًا بك في Rivet"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welcome to Rivet"
+          }
+        }
+      }
+    },
+    "Workspace & Privacy" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مساحة العمل والخصوصية"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Workspace & Privacy"
           }
         }
       }

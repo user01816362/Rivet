@@ -64,23 +64,30 @@ public extension ColorScheme {
     }
 }
 
-/// Consistent baseline layout metrics (outer corner radii equal inner radius + padding).
+/// Consistent baseline layout metrics aligned with iOS 27 concentric geometry.
 public enum RivetMetrics {
-    public static let cardCornerRadius: CGFloat = 14
+    public static let cardCornerRadius: CGFloat = 18
+    public static let composerCornerRadius: CGFloat = 24
+    public static let barCornerRadius: CGFloat = 24
     public static let innerCornerRadius: CGFloat = 10
-    public static let barCornerRadius: CGFloat = 18
-    public static let cardPadding: CGFloat = 12
-    public static let compactPadding: CGFloat = 8
+    public static let cardPadding: CGFloat = 14
+    public static let compactPadding: CGFloat = 10
 }
 
-/// Restrained neutral Graphite palette adapting dynamically to Light, Dark, and Increased Contrast.
+/// Adaptive Rivet palette anchored by Precision Cobalt accent tokens and clean Apple HIG
+/// grouped surfaces across Light, Dark, and Increased Contrast environments.
 public struct RivetPalette: Hashable, Sendable {
     public let colorScheme: ColorScheme
     public let contrast: ColorSchemeContrast
 
+    public let accent: Color
+    public let accentTextOnFill: Color
+    public let accentSubtleFill: Color
+
     public let canvas: Color
     public let surface: Color
     public let elevatedSurface: Color
+    public let inputWell: Color
     public let codeSurface: Color
     public let hairline: Color
     public let strongHairline: Color
@@ -90,6 +97,8 @@ public struct RivetPalette: Hashable, Sendable {
     public let tertiaryText: Color
 
     public let quietUserBubble: Color
+    public let userBubbleFill: Color
+    public let userBubbleForeground: Color
     public let assistantSurface: Color
     public let graphiteAccent: Color
     public let inlineCodeBackground: Color
@@ -123,19 +132,31 @@ public struct RivetPalette: Hashable, Sendable {
         let isDark = colorScheme == .dark
         let isIncreased = contrast == .increased
 
-        self.canvas = isDark
-            ? Color(uiColor: .systemBackground)
-            : Color(uiColor: .systemGroupedBackground)
+        let resolvedAccent: Color = isDark
+            ? (isIncreased
+                ? Color(red: 0.490, green: 0.710, blue: 1.000)
+                : Color(red: 0.357, green: 0.608, blue: 1.000))
+            : (isIncreased
+                ? Color(red: 0.090, green: 0.275, blue: 0.765)
+                : Color(red: 0.145, green: 0.388, blue: 0.922))
+
+        self.accent = resolvedAccent
+        self.accentTextOnFill = isDark
+            ? Color(red: 0.035, green: 0.082, blue: 0.196)
+            : Color.white
+        self.accentSubtleFill = isDark
+            ? resolvedAccent.opacity(isIncreased ? 0.30 : 0.20)
+            : resolvedAccent.opacity(isIncreased ? 0.18 : 0.12)
+
+        self.canvas = Color(uiColor: .systemGroupedBackground)
         self.surface = Color(uiColor: .secondarySystemGroupedBackground)
         self.elevatedSurface = Color(uiColor: .tertiarySystemGroupedBackground)
-
-        self.codeSurface = isDark
-            ? (isIncreased
-                ? Color(red: 0.115, green: 0.120, blue: 0.132)
-                : Color(red: 0.088, green: 0.092, blue: 0.102))
-            : (isIncreased
-                ? Color(red: 0.925, green: 0.929, blue: 0.938)
-                : Color(red: 0.955, green: 0.958, blue: 0.964))
+        self.inputWell = Color(uiColor: .tertiarySystemFill)
+        self.codeSurface = isIncreased
+            ? (isDark
+                ? Color(red: 0.125, green: 0.130, blue: 0.145)
+                : Color(red: 0.915, green: 0.922, blue: 0.935))
+            : Color(uiColor: .tertiarySystemFill)
 
         self.hairline = isDark
             ? Color.white.opacity(isIncreased ? 0.34 : 0.12)
@@ -153,12 +174,14 @@ public struct RivetPalette: Hashable, Sendable {
             : Color(uiColor: .tertiaryLabel)
 
         self.quietUserBubble = isDark
+            ? resolvedAccent.opacity(isIncreased ? 0.32 : 0.24)
+            : resolvedAccent.opacity(isIncreased ? 0.22 : 0.14)
+        self.userBubbleFill = isDark
             ? (isIncreased
-                ? Color(red: 0.195, green: 0.203, blue: 0.220)
-                : Color(red: 0.142, green: 0.148, blue: 0.162))
-            : (isIncreased
-                ? Color(red: 0.865, green: 0.873, blue: 0.888)
-                : Color(red: 0.916, green: 0.921, blue: 0.931))
+                ? Color(red: 0.118, green: 0.345, blue: 0.878)
+                : Color(red: 0.155, green: 0.408, blue: 0.935))
+            : resolvedAccent
+        self.userBubbleForeground = Color.white
         self.assistantSurface = Color(uiColor: .secondarySystemGroupedBackground)
 
         self.graphiteAccent = isDark
@@ -170,8 +193,8 @@ public struct RivetPalette: Hashable, Sendable {
                 : Color(red: 0.22, green: 0.24, blue: 0.28))
 
         self.inlineCodeBackground = isDark
-            ? Color.white.opacity(isIncreased ? 0.17 : 0.10)
-            : Color.black.opacity(isIncreased ? 0.11 : 0.06)
+            ? Color.white.opacity(isIncreased ? 0.18 : 0.11)
+            : Color.black.opacity(isIncreased ? 0.12 : 0.06)
 
         self.diffAddBackground = isDark
             ? Color(red: 0.14, green: 0.36, blue: 0.22).opacity(isIncreased ? 0.46 : 0.28)
@@ -200,7 +223,7 @@ public struct RivetPalette: Hashable, Sendable {
             : Color(red: 0.30, green: 0.35, blue: 0.42)
 
         self.statusVerified = self.diffAddForeground
-        self.statusRunning = self.graphiteAccent
+        self.statusRunning = resolvedAccent
         self.statusWaiting = isDark
             ? (isIncreased
                 ? Color(red: 0.98, green: 0.80, blue: 0.42)

@@ -3,8 +3,8 @@ import RivetDesignSystem
 import RivetWorkbench
 import SwiftUI
 
-/// Renders the 6 separated build stages (`Compile`, `Link`, `Package`, `Sign`, `Launch`, `Test`),
-/// `CollapsibleLogView`, and parsed `CompilerDiagnostic` rows with tap-to-jump into `CodeEditorInspectorView`.
+/// Native `List` sections rendering the 6 separated build stages (`Compile`, `Link`, `Package`,
+/// `Sign`, `Launch`, `Test`), `CollapsibleLogView`, and tap-to-jump `CompilerDiagnostic` rows.
 struct BuildPipelineResultSection: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -17,105 +17,92 @@ struct BuildPipelineResultSection: View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
         let combinedDiagnostics = result.diagnostics.isEmpty ? parsedDiagnostics : result.diagnostics
 
-        VStack(alignment: .leading, spacing: 14) {
-            InspectorSectionCard(
-                title: "Build Pipeline Stages (6 Separate)",
-                subtitle: result.isRemote
-                    ? "REMOTE RUNNER · Explicit consent required before upload"
-                    : "Local preflight · Honest prerequisite tracking"
-            ) {
-                InspectorBadgePill(
-                    text: result.isRemote ? "REMOTE" : "LOCAL",
-                    tint: result.isRemote ? palette.statusWarning : palette.graphiteAccent,
-                    systemImage: result.isRemote ? "cloud" : "iphone"
+        Section {
+            if let digest = result.outputDigest {
+                InspectorKeyValueRow(
+                    label: "Output SHA-256",
+                    value: InspectorFormatting.shortDigest(digest, prefixLength: 16),
+                    isTechnicalLTR: true
                 )
-            } content: {
-                if let digest = result.outputDigest {
-                    InspectorKeyValueRow(
-                        label: "Output SHA-256",
-                        value: InspectorFormatting.shortDigest(digest, prefixLength: 16),
-                        isTechnicalLTR: true
-                    )
-                } else {
-                    InspectorKeyValueRow(
-                        label: "Output Digest",
-                        value: "None produced (preflight / blocked)"
-                    )
-                }
-
-                Divider().overlay { palette.hairline }
-
-                ForEach(result.stages) { stage in
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 8) {
-                            Text(stageDisplayName(stage.stage))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.primaryText)
-                            Spacer(minLength: 4)
-                            InspectorBadgePill(
-                                text: statusLabel(stage.status),
-                                tint: statusTint(stage.status, palette: palette),
-                                systemImage: statusIcon(stage.status)
-                            )
-                        }
-                        Text(stage.detail)
-                            .font(.caption2)
-                            .foregroundStyle(palette.secondaryText)
-                    }
-                    if stage.id != result.stages.last?.id {
-                        Divider().overlay { palette.hairline }
-                    }
-                }
+            } else {
+                InspectorKeyValueRow(
+                    label: "Output Digest",
+                    value: "None produced (preflight / blocked)"
+                )
             }
 
+            ForEach(result.stages) { stage in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(stageDisplayName(stage.stage))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.primaryText)
+                        Spacer(minLength: 4)
+                        InspectorBadgePill(
+                            text: statusLabel(stage.status),
+                            tint: statusTint(stage.status, palette: palette),
+                            systemImage: statusIcon(stage.status)
+                        )
+                    }
+                    Text(stage.detail)
+                        .font(.caption)
+                        .foregroundStyle(palette.secondaryText)
+                }
+                .padding(.vertical, 2)
+            }
+        } header: {
+            HStack {
+                Text("Build Pipeline Stages")
+                Spacer(minLength: 4)
+                Text(result.isRemote ? "REMOTE" : "LOCAL")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(result.isRemote ? palette.statusWarning : palette.accent)
+            }
+        }
+
+        Section {
             CollapsibleLogView(
                 title: result.isRemote ? "Remote Build Preflight Log" : "Build Preflight Log",
                 rawLog: result.logText,
                 initiallyExpanded: false
             )
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            .listRowBackground(Color.clear)
+        }
 
-            InspectorSectionCard(
-                title: "Compiler Diagnostics (\(combinedDiagnostics.count))",
-                subtitle: "Tap any diagnostic to jump into Code Editor"
-            ) {
-                if combinedDiagnostics.isEmpty {
-                    Text("No Swift/Clang file:line diagnostics parsed from the latest log.")
-                        .font(.caption)
-                        .foregroundStyle(palette.secondaryText)
-                } else {
-                    ForEach(combinedDiagnostics) { diag in
-                        Button {
-                            onJumpToDiagnostic(diag)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    InspectorBadgePill(
-                                        text: diag.severity.rawValue.capitalized,
-                                        tint: diagTint(diag.severity, palette: palette)
-                                    )
-                                    Text(verbatim: "\(diag.filePath):\(diag.line)\(diag.column > 0 ? ":\(diag.column)" : "")")
-                                        .font(.caption2.monospaced().weight(.medium))
-                                        .foregroundStyle(palette.primaryText)
-                                        .rivetTechnicalLTR()
-                                    Spacer(minLength: 4)
-                                    Image(systemName: "chevron.forward")
-                                        .font(.caption2)
-                                        .foregroundStyle(palette.tertiaryText)
-                                        .accessibilityHidden(true)
-                                }
-                                Text(diag.message)
-                                    .font(.caption)
-                                    .foregroundStyle(palette.secondaryText)
-                                    .multilineTextAlignment(.leading)
+        Section("Compiler Diagnostics (\(combinedDiagnostics.count))") {
+            if combinedDiagnostics.isEmpty {
+                Text("No Swift/Clang file:line diagnostics parsed from the latest log.")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.secondaryText)
+            } else {
+                ForEach(combinedDiagnostics) { diag in
+                    Button {
+                        onJumpToDiagnostic(diag)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                InspectorBadgePill(
+                                    text: diag.severity.rawValue.capitalized,
+                                    tint: diagTint(diag.severity, palette: palette)
+                                )
+                                Text(verbatim: "\(diag.filePath):\(diag.line)\(diag.column > 0 ? ":\(diag.column)" : "")")
+                                    .font(.caption.monospaced().weight(.medium))
+                                    .foregroundStyle(palette.primaryText)
+                                    .rivetTechnicalLTR()
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.forward")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.tertiaryText)
+                                    .accessibilityHidden(true)
                             }
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-
-                        if diag.id != combinedDiagnostics.last?.id {
-                            Divider().overlay { palette.hairline }
+                            Text(diag.message)
+                                .font(.caption)
+                                .foregroundStyle(palette.secondaryText)
+                                .multilineTextAlignment(.leading)
                         }
                     }
+                    .tint(palette.primaryText)
                 }
             }
         }
@@ -171,7 +158,7 @@ struct BuildPipelineResultSection: View {
     }
 }
 
-/// SDK Manager card listing verified user-imported SDKs, provenance, SHA-256, compiler pairing, and rollback.
+/// Native `List` section listing verified user-imported SDKs, provenance, SHA-256, compiler pairing, and rollback.
 struct BuildSDKManagerCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -184,32 +171,17 @@ struct BuildSDKManagerCard: View {
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
-        InspectorSectionCard(
-            title: "SDK Manager",
-            subtitle: "\(installedSDKs.count) verified SDK(s) installed"
-        ) {
-            Button(action: onRefresh) {
-                Image(systemName: "arrow.clockwise")
-                    .font(.caption)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
-            .accessibilityLabel("Refresh SDKs")
-        } content: {
-            Text("Proprietary Apple SDKs are never bundled or redistributed inside Rivet. Import authorized SDKs with verified SHA-256 manifests; editing and static analysis continue without a compiler.")
-                .font(.caption)
-                .foregroundStyle(palette.secondaryText)
-
+        Section {
             if installedSDKs.isEmpty {
                 Text("No verified external SDKs installed in Application Support/Rivet/SDKs yet.")
-                    .font(.caption)
-                    .foregroundStyle(palette.tertiaryText)
+                    .font(.subheadline)
+                    .foregroundStyle(palette.secondaryText)
             } else {
                 ForEach(installedSDKs) { sdk in
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             Text("\(sdk.name) \(sdk.version)")
-                                .font(.caption.weight(.semibold))
+                                .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(palette.primaryText)
                             Spacer(minLength: 4)
                             InspectorBadgePill(
@@ -233,16 +205,22 @@ struct BuildSDKManagerCard: View {
                             onRequestRollback(sdk)
                         } label: {
                             Label("Rollback to Previous SDK", systemImage: "arrow.uturn.backward")
-                                .font(.caption2.weight(.semibold))
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
+                        .buttonStyle(.glass)
+                        .controlSize(.small)
                     }
-                    if sdk.id != installedSDKs.last?.id {
-                        Divider().overlay { palette.hairline }
-                    }
+                    .padding(.vertical, 2)
                 }
             }
+
+            Button(action: onRefresh) {
+                Label("Refresh Installed SDKs", systemImage: "arrow.clockwise")
+            }
+            .foregroundStyle(palette.accent)
+        } header: {
+            Text("SDK Manager (\(installedSDKs.count))")
+        } footer: {
+            Text("Proprietary Apple SDKs are never bundled or redistributed inside Rivet. Import authorized SDKs with verified SHA-256 manifests; editing and static analysis continue without a compiler.")
         }
     }
 }

@@ -29,10 +29,13 @@ public struct MarkdownDocumentView: View {
     }
 
     public var body: some View {
+        let firstBlockID = blocks.first?.id
+
         LazyVStack(alignment: .leading, spacing: blockSpacing) {
             ForEach(blocks) { block in
                 MarkdownBlockRowView(
                     block: block,
+                    isFirstBlock: block.id == firstBlockID,
                     syntaxCache: syntaxCache
                 )
             }
@@ -93,8 +96,10 @@ private struct MarkdownBlockRowView: View {
     @ScaledMetric(relativeTo: .body) private var indentUnit: CGFloat = 14
     @ScaledMetric(relativeTo: .body) private var listGap: CGFloat = 8
     @ScaledMetric(relativeTo: .body) private var quotePadding: CGFloat = 10
+    @ScaledMetric(relativeTo: .body) private var headingTopSpacing: CGFloat = 10
 
     let block: MarkdownBlock
+    let isFirstBlock: Bool
     let syntaxCache: SyntaxHighlightCache
 
     var body: some View {
@@ -106,6 +111,7 @@ private struct MarkdownBlockRowView: View {
                 MarkdownInlineTextView(text: text)
                     .font(headingFont(for: level))
                     .foregroundStyle(palette.primaryText)
+                    .padding(.top, isFirstBlock ? 0 : headingTopSpacing)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityHeading(headingLevel(for: level))
 
@@ -143,7 +149,7 @@ private struct MarkdownBlockRowView: View {
             case .quote(let text):
                 HStack(alignment: .top, spacing: quotePadding) {
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(palette.strongHairline)
+                        .fill(palette.accent.opacity(0.65))
                         .frame(width: 3)
                         .accessibilityHidden(true)
                     MarkdownInlineTextView(text: text)
@@ -185,9 +191,9 @@ private struct MarkdownBlockRowView: View {
         case 4:
             return .subheadline.weight(.semibold)
         case 5:
-            return .callout.weight(.semibold)
-        default:
             return .footnote.weight(.semibold)
+        default:
+            return .caption.weight(.semibold)
         }
     }
 

@@ -4,7 +4,8 @@ import RivetDesignSystem
 import SwiftUI
 import UIKit
 
-/// Exported Reproducible Report bundles and explicit zero-dependency Files Handoff cards for Vela.
+/// Native `List` sections for Exported Reports and explicit zero-dependency Files Handoff to Vela,
+/// composed inside `ProjectResultsView`'s `.insetGrouped` list.
 struct ProjectResultsExportSections: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -19,62 +20,55 @@ struct ProjectResultsExportSections: View {
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
-        VStack(alignment: .leading, spacing: 16) {
-            exportedReportsSection(palette: palette)
-            velaHandoffSection(palette: palette)
-        }
+        reportsSection(palette: palette)
+        velaHandoffSection(palette: palette)
     }
 
-    // MARK: - Exported Reports
+    // MARK: - Reports
 
     @ViewBuilder
-    private func exportedReportsSection(palette: RivetPalette) -> some View {
+    private func reportsSection(palette: RivetPalette) -> some View {
         let reports = appState.workspaceStore.exportedReports
 
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("Exported Reports (\(reports.count))", systemImage: "doc.text.magnifyingglass")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.primaryText)
-                    .accessibilityAddTraits(.isHeader)
-
-                Spacer(minLength: 4)
-
-                Button {
-                    exportNewReport()
-                } label: {
-                    if isExportingReport {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Label("Export", systemImage: "square.and.arrow.up")
-                            .font(.caption.weight(.semibold))
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(isExportingReport)
-            }
-
+        Section("Reports") {
             if reports.isEmpty {
-                emptyCard(
-                    "Export a reproducible report bundle (report.md, evidence.jsonl, manifest.json) for offline archival or verification.",
-                    palette: palette
-                )
+                Text("Export a reproducible bundle (report.md, evidence.jsonl, manifest.json) for archival or verification.")
+                    .font(.footnote)
+                    .foregroundStyle(palette.secondaryText)
             } else {
                 ForEach(reports, id: \.directoryURL) { bundle in
-                    reportCard(bundle, palette: palette)
+                    reportRow(bundle, palette: palette)
                 }
             }
+
+            Button {
+                exportNewReport()
+            } label: {
+                HStack(spacing: 8) {
+                    Label {
+                        Text("Export Reproducible Report")
+                            .foregroundStyle(palette.primaryText)
+                    } icon: {
+                        Image(systemName: "doc.richtext")
+                            .foregroundStyle(.teal)
+                    }
+                    if isExportingReport {
+                        Spacer(minLength: 4)
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+            }
+            .disabled(isExportingReport)
         }
     }
 
     @ViewBuilder
-    private func reportCard(_ bundle: ReproducibleReportBundle, palette: RivetPalette) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+    private func reportRow(_ bundle: ReproducibleReportBundle, palette: RivetPalette) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(verbatim: bundle.directoryURL.lastPathComponent)
-                    .font(.footnote.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(palette.primaryText)
                     .rivetTechnicalLTR()
                 Spacer(minLength: 4)
@@ -87,158 +81,116 @@ struct ProjectResultsExportSections: View {
                 .font(.caption)
                 .foregroundStyle(palette.secondaryText)
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    reportActionButtons(bundle)
+            HStack(spacing: 8) {
+                Button("Inspect") {
+                    appState.presentedSheet = .reportExport
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    reportActionButtons(bundle)
+                .buttonStyle(.glass)
+                .controlSize(.small)
+
+                ShareLink(item: bundle.markdownURL) {
+                    Label("Share Markdown", systemImage: "square.and.arrow.up")
                 }
+                .buttonStyle(.glass)
+                .controlSize(.small)
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
+        .padding(.vertical, 3)
     }
 
-    @ViewBuilder
-    private func reportActionButtons(_ bundle: ReproducibleReportBundle) -> some View {
-        Button("Inspect Report") {
-            appState.presentedSheet = .reportExport
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-
-        ShareLink(item: bundle.markdownURL) {
-            Label("Share Markdown", systemImage: "square.and.arrow.up")
-                .font(.caption.weight(.medium))
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-    }
-
-    // MARK: - Explicit Files Handoff to Vela
+    // MARK: - Hand Off to Vela
 
     @ViewBuilder
     private func velaHandoffSection(palette: RivetPalette) -> some View {
         let receipts = appState.workspaceStore.handoffReceipts
         let targetOriginal = preferredHandoffOriginal
 
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("Files Handoff to Vela (\(receipts.count))", systemImage: "tray.and.arrow.up")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.primaryText)
-                    .accessibilityAddTraits(.isHeader)
-
-                Spacer(minLength: 4)
-
-                if let targetOriginal {
-                    Button {
-                        prepareVelaHandoff(for: targetOriginal)
-                    } label: {
-                        if isPreparingHandoff {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Label("Prepare Handoff", systemImage: "shippingbox")
-                                .font(.caption.weight(.semibold))
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(isPreparingHandoff)
-                }
-            }
-
+        Section {
             if receipts.isEmpty {
-                emptyCard(
-                    "Rivet runs completely independently of Vela. Package a finished owned artifact with its SHA-256 digest and HANDOFF-SUMMARY.json (zero private keys) for explicit handoff via Files.",
-                    palette: palette
-                )
+                Text("Package an owned artifact with its SHA-256 digest and HANDOFF-SUMMARY.json (zero private keys) for explicit Files transfer.")
+                    .font(.footnote)
+                    .foregroundStyle(palette.secondaryText)
             } else {
                 ForEach(receipts, id: \.directoryURL) { receipt in
-                    handoffCard(receipt, palette: palette)
+                    handoffRow(receipt, palette: palette)
                 }
             }
+
+            if let targetOriginal {
+                Button {
+                    prepareVelaHandoff(for: targetOriginal)
+                } label: {
+                    HStack(spacing: 8) {
+                        Label {
+                            Text("Prepare Files Handoff")
+                                .foregroundStyle(palette.primaryText)
+                        } icon: {
+                            Image(systemName: "shippingbox.and.arrow.backward")
+                                .foregroundStyle(.blue)
+                        }
+                        if isPreparingHandoff {
+                            Spacer(minLength: 4)
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                    }
+                }
+                .disabled(isPreparingHandoff)
+            }
+        } header: {
+            Text("Hand Off to Vela")
+        } footer: {
+            Text("Rivet runs completely independently of Vela and never shares private keys.")
         }
     }
 
     @ViewBuilder
-    private func handoffCard(_ receipt: VelaHandoffReceipt, palette: RivetPalette) -> some View {
+    private func handoffRow(_ receipt: VelaHandoffReceipt, palette: RivetPalette) -> some View {
         let byteStyle = ByteCountFormatStyle(style: .file).locale(locale)
         let sizeText = Int64(clamping: receipt.summary.byteSize).formatted(byteStyle)
 
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(receipt.summary.artifactFilename)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(palette.primaryText)
                 Spacer(minLength: 4)
-                Text("Files Channel · Zero Keys")
-                    .font(.caption2.weight(.medium))
+                Text("Zero Keys")
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(palette.statusVerified)
             }
 
-            Text(receipt.summary.summary)
+            Text("\(sizeText) · \(receipt.summary.summary)")
                 .font(.caption)
                 .foregroundStyle(palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(2)
 
-            Text(verbatim: "SHA-256 \(receipt.summary.copiedSHA256.prefix(16)) · \(sizeText)")
-                .font(.caption2)
-                .foregroundStyle(palette.secondaryText)
-                .rivetTechnicalLTR()
+            HStack(spacing: 8) {
+                ShareLink(item: receipt.directoryURL) {
+                    Label("Hand Off via Files", systemImage: "folder")
+                }
+                .buttonStyle(.glassProminent)
+                .tint(palette.accent)
+                .controlSize(.small)
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    handoffActionButtons(receipt)
+                Button {
+                    UIPasteboard.general.string = receipt.summary.copiedSHA256
+                    copiedDigestID = receipt.summary.copiedSHA256
+                    appState.showToast("SHA-256 copied", systemImage: "doc.on.doc")
+                } label: {
+                    Label(
+                        copiedDigestID == receipt.summary.copiedSHA256 ? "Copied" : "Copy SHA-256",
+                        systemImage: copiedDigestID == receipt.summary.copiedSHA256 ? "checkmark" : "doc.on.doc"
+                    )
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    handoffActionButtons(receipt)
-                }
+                .buttonStyle(.glass)
+                .controlSize(.small)
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
-    }
-
-    @ViewBuilder
-    private func handoffActionButtons(_ receipt: VelaHandoffReceipt) -> some View {
-        ShareLink(item: receipt.directoryURL) {
-            Label("Hand Off via Files", systemImage: "folder")
-                .font(.caption.weight(.semibold))
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-
-        Button {
-            UIPasteboard.general.string = receipt.summary.copiedSHA256
-            copiedDigestID = receipt.summary.copiedSHA256
-        } label: {
-            Label(
-                copiedDigestID == receipt.summary.copiedSHA256 ? "Digest Copied" : "Copy SHA-256",
-                systemImage: copiedDigestID == receipt.summary.copiedSHA256 ? "checkmark" : "doc.on.doc"
-            )
-            .font(.caption.weight(.medium))
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .padding(.vertical, 3)
     }
 
     // MARK: - Helpers & Actions
-
-    @ViewBuilder
-    private func emptyCard(_ text: String, palette: RivetPalette) -> some View {
-        Text(text)
-            .font(.footnote)
-            .foregroundStyle(palette.secondaryText)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
-    }
 
     private var preferredHandoffOriginal: OriginalArtifactRecord? {
         let store = appState.workspaceStore
@@ -254,11 +206,8 @@ struct ProjectResultsExportSections: View {
         Task {
             defer { isExportingReport = false }
             do {
-                let bundle = try await appState.workspaceStore.exportCurrentReport()
-                appState.alertItem = AppAlertItem(
-                    title: "Report Exported",
-                    message: "Saved reproducible bundle '\(bundle.directoryURL.lastPathComponent)' with report.md, evidence.jsonl, and manifest.json."
-                )
+                _ = try await appState.workspaceStore.exportCurrentReport()
+                appState.showToast("Report exported", systemImage: "doc.richtext")
             } catch {
                 appState.alertItem = AppAlertItem(
                     title: "Export Failed",
@@ -273,12 +222,8 @@ struct ProjectResultsExportSections: View {
         Task {
             defer { isPreparingHandoff = false }
             do {
-                let receipt = try await appState.workspaceStore.createVelaHandoff(for: original)
-                appState.alertItem = AppAlertItem(
-                    title: "Files Handoff Ready",
-                    message: "Prepared '\(receipt.summary.artifactFilename)' with SHA-256 \(receipt.summary.copiedSHA256.prefix(12)) and HANDOFF-SUMMARY.json.",
-                    nextAction: "Tap 'Hand Off via Files' to transfer explicitly to Vela."
-                )
+                _ = try await appState.workspaceStore.createVelaHandoff(for: original)
+                appState.showToast("Files handoff ready", systemImage: "shippingbox")
             } catch {
                 appState.alertItem = AppAlertItem(
                     title: "Handoff Failed",

@@ -106,8 +106,8 @@ public enum RivetTaskStepState: String, CaseIterable, Codable, Hashable, Sendabl
     }
 }
 
-/// Visible toolbar activity indicator (`Activity 1`) with live progress, semantic status cues,
-/// Reduce Motion support, and Large Content Viewer HUD for Accessibility text sizes.
+/// Native iOS 27 toolbar-ready activity indicator (`Activity 1`) without opaque chrome that
+/// fights the system's automatic Liquid Glass toolbar capsule.
 public struct ActivityStatusPill: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -139,9 +139,7 @@ public struct ActivityStatusPill: View {
                 indicatorView(tint: tint)
                 titleLabel(palette: palette)
             }
-            .rivetQuietChip()
         }
-        .buttonStyle(.plain)
         .accessibilityShowsLargeContentViewer {
             Label {
                 titleLabel(palette: palette)
@@ -170,7 +168,7 @@ public struct ActivityStatusPill: View {
             }
         } else {
             Image(systemName: status.systemImage)
-                .font(.caption.weight(.semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(tint)
                 .accessibilityHidden(true)
         }
@@ -184,12 +182,12 @@ public struct ActivityStatusPill: View {
                 bundle: #bundle,
                 comment: "Toolbar activity pill title when one or more jobs are active — placeholder is active job count."
             )
-            .font(.footnote.weight(.semibold))
+            .font(.subheadline.weight(.semibold))
             .monospacedDigit()
             .foregroundStyle(palette.primaryText)
         } else {
             Text("Activity", bundle: #bundle, comment: "Toolbar activity pill title when no jobs are running.")
-                .font(.footnote.weight(.medium))
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(palette.secondaryText)
         }
     }
@@ -208,5 +206,151 @@ public struct ActivityStatusPill: View {
             bundle: #bundle,
             comment: "VoiceOver label for the idle activity toolbar pill — placeholder is current status."
         )
+    }
+}
+
+/// Adaptive compact/expanded bar designed for iOS 27 `.tabViewBottomAccessory` so active
+/// jobs float natively above or inline with the Liquid Glass tab bar.
+public struct ActivityMiniAccessoryView: View {
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @ScaledMetric(relativeTo: .subheadline) private var spacing: CGFloat = 10
+    @ScaledMetric(relativeTo: .footnote) private var dotSize: CGFloat = 8
+
+    private let activeCount: Int
+    private let status: RivetTaskStepState
+    private let summary: String?
+    private let action: () -> Void
+
+    public init(
+        activeCount: Int,
+        status: RivetTaskStepState,
+        summary: String? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.activeCount = max(0, activeCount)
+        self.status = status
+        self.summary = summary
+        self.action = action
+    }
+
+    public var body: some View {
+        let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
+        let tint = status.tintColor(in: palette)
+
+        Button(action: action) {
+            if placement == .inline {
+                inlineContent(palette: palette, tint: tint)
+            } else {
+                expandedContent(palette: palette, tint: tint)
+            }
+        }
+        .buttonStyle(.rivetTactile)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(
+            Text(
+                "Tap to open Activity",
+                bundle: #bundle,
+                comment: "VoiceOver hint on the bottom tab accessory bar that opens the Activity sheet."
+            )
+        )
+    }
+
+    @ViewBuilder
+    private func inlineContent(palette: RivetPalette, tint: Color) -> some View {
+        HStack(spacing: 6) {
+            statusIndicator(tint: tint)
+            if activeCount > 0 {
+                Text(
+                    "\(activeCount) active",
+                    bundle: #bundle,
+                    comment: "Compact inline bottom accessory label showing count of active background jobs."
+                )
+                .font(.footnote.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(palette.primaryText)
+                .lineLimit(1)
+            } else {
+                Text(status.localizedLabel)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(palette.secondaryText)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+    }
+
+    @ViewBuilder
+    private func expandedContent(palette: RivetPalette, tint: Color) -> some View {
+        HStack(spacing: spacing) {
+            statusIndicator(tint: tint)
+
+            VStack(alignment: .leading, spacing: 2) {
+                if activeCount > 0 {
+                    Text(
+                        "Activity \(activeCount)",
+                        bundle: #bundle,
+                        comment: "Expanded bottom accessory title showing count of active jobs."
+                    )
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.primaryText)
+                    .lineLimit(1)
+                } else {
+                    Text("Active Tasks", bundle: #bundle, comment: "Expanded bottom accessory fallback title.")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.primaryText)
+                        .lineLimit(1)
+                }
+
+                if let summary, !summary.isEmpty {
+                    Text(summary)
+                        .font(.caption)
+                        .foregroundStyle(palette.secondaryText)
+                        .lineLimit(1)
+                } else {
+                    Text(status.localizedLabel)
+                        .font(.caption)
+                        .foregroundStyle(palette.secondaryText)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 6)
+
+            Image(systemName: "chevron.forward")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.tertiaryText)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .contentShape(.rect)
+    }
+
+    @ViewBuilder
+    private func statusIndicator(tint: Color) -> some View {
+        if status == .running {
+            if reduceMotion {
+                Circle()
+                    .fill(tint)
+                    .frame(width: dotSize, height: dotSize)
+                    .accessibilityHidden(true)
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(tint)
+                    .accessibilityHidden(true)
+            }
+        } else {
+            Image(systemName: status.systemImage)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+        }
     }
 }

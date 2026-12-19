@@ -197,8 +197,8 @@ struct ChatInlineCardView: View {
     }
 }
 
-/// Quick action strip surfaced beneath Atlas investigation replies (Keep Change, Restore,
-/// Export Report, Open Comparison, and Pin Finding).
+/// Tactile Liquid Glass action strip beneath investigation replies
+/// (Keep Change, Restore, Export Report, Open Comparison, and Pin Finding).
 struct ChatQuickActionsBar: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -213,55 +213,58 @@ struct ChatQuickActionsBar: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 if let atlasResult = appState.workspaceStore.atlasResult {
-                    actionChip(title: "Keep Change", systemImage: "checkmark.circle", palette: palette) {
+                    Button {
                         keepAtlasChange(result: atlasResult)
+                    } label: {
+                        Label("Keep Change", systemImage: "checkmark.circle")
                     }
+                    .buttonStyle(.glassProminent)
+                    .tint(palette.accent)
+                    .controlSize(.small)
                 }
 
-                actionChip(title: "Restore", systemImage: "arrow.uturn.backward", palette: palette) {
+                Button {
                     Task {
                         await appState.chatViewModel.restoreLastCheckpoint(
                             workspace: appState.workspaceStore,
                             inspector: appState.inspectorViewModel
                         )
                     }
+                } label: {
+                    Label("Restore", systemImage: "arrow.uturn.backward")
                 }
+                .buttonStyle(.glass)
+                .controlSize(.small)
 
-                actionChip(title: "Export Report", systemImage: "square.and.arrow.up", palette: palette) {
+                Button {
                     onBeforeNavigate()
                     appState.presentedSheet = .reportExport
+                } label: {
+                    Label("Export Report", systemImage: "square.and.arrow.up")
                 }
+                .buttonStyle(.glass)
+                .controlSize(.small)
 
                 if let comparison = appState.workspaceStore.latestComparison {
-                    actionChip(title: "Open Comparison", systemImage: "arrow.left.arrow.right", palette: palette) {
+                    Button {
                         onBeforeNavigate()
                         appState.openInspector(.comparison(comparisonID: comparison.candidateDigest))
+                    } label: {
+                        Label("Open Comparison", systemImage: "arrow.left.arrow.right")
                     }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
                 }
 
-                actionChip(title: "Pin Finding", systemImage: "pin", palette: palette) {
-                    onPinFinding()
+                Button(action: onPinFinding) {
+                    Label("Pin Finding", systemImage: "pin")
                 }
+                .buttonStyle(.glass)
+                .controlSize(.small)
             }
             .padding(.vertical, 2)
         }
         .scrollIndicators(.hidden)
-    }
-
-    @ViewBuilder
-    private func actionChip(
-        title: String,
-        systemImage: String,
-        palette: RivetPalette,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.primaryText)
-                .rivetQuietChip()
-        }
-        .buttonStyle(.plain)
     }
 
     private func keepAtlasChange(result: AtlasInvestigationResult) {
@@ -270,11 +273,7 @@ struct ChatQuickActionsBar: View {
             let updated = try AtlasInvestigationWorkflow().keepChange(workspace: layout, result: result)
             appState.workspaceStore.activeProject = updated
             appState.workspaceStore.upsertProjectInList(updated)
-            appState.alertItem = AppAlertItem(
-                title: "Change Kept",
-                message: "Recorded active baseline/candidate digests and preserved working copy changes for \(updated.name).",
-                nextAction: "Checkpoints remain available in Results for instant SHA-256 verified restore."
-            )
+            appState.showToast("Change kept", systemImage: "checkmark.circle.fill")
         } catch {
             appState.alertItem = AppAlertItem(
                 title: "Unable to Record Decision",

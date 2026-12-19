@@ -159,11 +159,12 @@ struct RetainedContextSheet: View {
                     }
                 }
             }
+            .listStyle(.insetGrouped)
             .navigationTitle("Retained Context")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .close) {
                         dismiss()
                     }
                 }
@@ -172,7 +173,7 @@ struct RetainedContextSheet: View {
                 appState.chatViewModel.recomputeContextBudget()
             }
         }
-        .tint(palette.graphiteAccent)
+        .tint(palette.accent)
     }
 }
 
@@ -186,7 +187,6 @@ struct ProviderSetupSheet: View {
     let appState: RivetAppState
 
     @State private var keyDraftByProvider: [ProviderID: String] = [:]
-    @State private var statusBanner: String?
 
     private var remoteProviders: [ProviderID] {
         ProviderID.allCases.filter { $0 != .appleOnDevice }
@@ -197,15 +197,7 @@ struct ProviderSetupSheet: View {
         let chat = appState.chatViewModel
 
         NavigationStack {
-            List {
-                if let statusBanner {
-                    Section {
-                        Text(statusBanner)
-                            .font(.footnote)
-                            .foregroundStyle(palette.statusVerified)
-                    }
-                }
-
+            Form {
                 appleOnDeviceSection(chat: chat, palette: palette)
 
                 Section {
@@ -218,11 +210,12 @@ struct ProviderSetupSheet: View {
                     Text("API keys are stored exclusively in the iOS Keychain and pinned to their configured host. They are never saved to UserDefaults, exported workspaces, or guest environments.")
                 }
             }
+            .formStyle(.grouped)
             .navigationTitle("Model Providers")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .close) {
                         dismiss()
                     }
                 }
@@ -232,7 +225,7 @@ struct ProviderSetupSheet: View {
                 chat.refreshAPIKeyStatuses()
             }
         }
-        .tint(palette.graphiteAccent)
+        .tint(palette.accent)
     }
 
     @ViewBuilder
@@ -240,14 +233,24 @@ struct ProviderSetupSheet: View {
         Section {
             switch chat.localModelStatus {
             case .available(let description):
-                Label(description, systemImage: "checkmark.seal.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(palette.statusVerified)
+                Label {
+                    Text(description)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.primaryText)
+                } icon: {
+                    Image(systemName: "checkmark.seal.fill")
+                        .foregroundStyle(palette.statusVerified)
+                }
             case .unavailable(let reason, _):
                 VStack(alignment: .leading, spacing: 4) {
-                    Label("On-Device Model Unavailable", systemImage: "info.circle")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.statusWarning)
+                    Label {
+                        Text("On-Device Model Unavailable")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.primaryText)
+                    } icon: {
+                        Image(systemName: "info.circle.fill")
+                            .foregroundStyle(palette.statusWarning)
+                    }
                     Text(reason)
                         .font(.caption)
                         .foregroundStyle(palette.secondaryText)
@@ -256,13 +259,20 @@ struct ProviderSetupSheet: View {
                         .font(.caption)
                         .foregroundStyle(palette.tertiaryText)
                 }
+                .padding(.vertical, 2)
             }
 
             Button {
                 chat.refreshLocalModelStatus()
-                statusBanner = "Refreshed Apple On-Device Foundation Models availability."
+                appState.showToast("Refreshed local model status", systemImage: "arrow.clockwise")
             } label: {
-                Label("Refresh Local Availability", systemImage: "arrow.clockwise")
+                Label {
+                    Text("Refresh Local Availability")
+                        .foregroundStyle(palette.primaryText)
+                } icon: {
+                    Image(systemName: "arrow.clockwise")
+                        .foregroundStyle(.blue)
+                }
             }
         } header: {
             Text("Apple On-Device")
@@ -284,10 +294,17 @@ struct ProviderSetupSheet: View {
 
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
+                Image(systemName: hasKey ? "key.fill" : "key")
+                    .font(.subheadline)
+                    .foregroundStyle(hasKey ? palette.statusVerified : palette.tertiaryText)
+                    .accessibilityHidden(true)
+
                 Text(ChatProviderDisplay.fullName(for: provider))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(palette.primaryText)
+
                 Spacer(minLength: 4)
+
                 Text(hasKey ? "Keychain Stored" : "Not Configured")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(hasKey ? palette.statusVerified : palette.tertiaryText)
@@ -299,7 +316,7 @@ struct ProviderSetupSheet: View {
                         .font(.caption)
                         .foregroundStyle(palette.secondaryText)
                         .rivetTechnicalLTR()
-                    Text("Verified metadata: \(deployment.lastVerifiedDate) · \(deployment.integrationVerified ? "Integration Verified" : "Pending Fixture Verification")")
+                    Text("Verified \(deployment.lastVerifiedDate) · \(deployment.integrationVerified ? "Integration Verified" : "Pending Verification")")
                         .font(.caption2)
                         .foregroundStyle(palette.tertiaryText)
                 }
@@ -312,10 +329,10 @@ struct ProviderSetupSheet: View {
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
-                    credentialButtons(provider: provider, hasKey: hasKey, chat: chat)
+                    credentialButtons(provider: provider, hasKey: hasKey, chat: chat, palette: palette)
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    credentialButtons(provider: provider, hasKey: hasKey, chat: chat)
+                    credentialButtons(provider: provider, hasKey: hasKey, chat: chat, palette: palette)
                 }
             }
         }
@@ -326,25 +343,27 @@ struct ProviderSetupSheet: View {
     private func credentialButtons(
         provider: ProviderID,
         hasKey: Bool,
-        chat: ChatViewModel
+        chat: ChatViewModel,
+        palette: RivetPalette
     ) -> some View {
         let draft = (keyDraftByProvider[provider] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
         Button("Save to Keychain") {
             chat.saveAPIKey(draft, for: provider)
             keyDraftByProvider[provider] = ""
-            statusBanner = "Saved \(ChatProviderDisplay.fullName(for: provider)) credential to host Keychain."
+            appState.showToast("Saved \(ChatProviderDisplay.shortName(for: provider)) key", systemImage: "key.fill")
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.glassProminent)
+        .tint(palette.accent)
         .controlSize(.small)
         .disabled(draft.isEmpty)
 
         if hasKey {
             Button("Remove Key", role: .destructive) {
                 chat.removeAPIKey(for: provider)
-                statusBanner = "Removed \(ChatProviderDisplay.fullName(for: provider)) credential from host Keychain."
+                appState.showToast("Removed \(ChatProviderDisplay.shortName(for: provider)) key", systemImage: "trash")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.glass)
             .controlSize(.small)
         }
     }

@@ -4,7 +4,7 @@ import RivetCore
 import RivetDesignSystem
 import SwiftUI
 
-/// Side-by-side build comparison inspector for `workspaceStore.latestComparison`.
+/// Hero-delta side-by-side build comparison inspector built on native `List(.insetGrouped)`.
 struct ComparisonInspectorView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -16,7 +16,7 @@ struct ComparisonInspectorView: View {
     @State private var selectedCategoryDetail: CategoryComparisonDetail? = nil
     @State private var inspectedCoordinate: InspectedCoordinateItem? = nil
     @State private var isRunningComparison = false
-    @State private var statusBanner: String? = nil
+    @State private var isMetadataExpanded = false
 
     init(appState: RivetAppState) {
         self.appState = appState
@@ -26,35 +26,42 @@ struct ComparisonInspectorView: View {
         appState.workspaceStore
     }
 
+    private var comparisonSubtitle: String {
+        guard let report = store.latestComparison else {
+            return "Select two builds"
+        }
+        return "\(report.baselineName) → \(report.candidateName)"
+    }
+
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if let statusBanner {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle")
-                            .foregroundStyle(palette.statusVerified)
-                            .accessibilityHidden(true)
-                        Text(statusBanner)
-                            .font(.caption)
-                            .foregroundStyle(palette.primaryText)
-                        Spacer(minLength: 4)
+        Group {
+            if let report = store.latestComparison {
+                comparisonList(report: report, palette: palette)
+            } else {
+                ContentUnavailableView {
+                    Label("No Comparison Yet", systemImage: "arrow.left.arrow.right")
+                } description: {
+                    Text("Import two owned archives (baseline and candidate) to measure compressed and expanded deltas across matched slices.")
+                } actions: {
+                    Button {
+                        Task { await runComparison() }
+                    } label: {
+                        if isRunningComparison {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("Compare Builds", systemImage: "arrow.left.arrow.right")
+                        }
                     }
-                    .padding(10)
-                    .rivetSurfaceCard(cornerRadius: RivetMetrics.innerCornerRadius)
-                }
-
-                if let report = store.latestComparison {
-                    comparisonContent(report: report, palette: palette)
-                } else {
-                    emptyComparisonState(palette: palette)
+                    .buttonStyle(.glassProminent)
+                    .tint(palette.accent)
+                    .disabled(isRunningComparison)
                 }
             }
-            .padding()
         }
-        .background { palette.canvas.ignoresSafeArea() }
         .navigationTitle("Build Comparison")
+        .navigationSubtitle(comparisonSubtitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -87,6 +94,7 @@ struct ComparisonInspectorView: View {
                     } label: {
                         Label("Export Report", systemImage: "square.and.arrow.up")
                     }
+                    Divider()
                     Button {
                         appState.openInspector(.machO(artifactDigest: report.baselineDigest))
                     } label: {
@@ -108,222 +116,209 @@ struct ComparisonInspectorView: View {
         .sheet(item: $inspectedCoordinate) { item in
             EvidenceCoordinateDetailSheet(item: item, appState: appState) {
                 store.pinFinding(title: item.title, summary: item.detail, coordinate: item.coordinate)
-                statusBanner = "Pinned '\(item.title)' to Results."
+                appState.showToast("Pinned finding to Results")
             }
         }
     }
 
+    // MARK: - Native Inset Grouped List
+
     @ViewBuilder
-    private func comparisonContent(report: BuildComparisonReport, palette: RivetPalette) -> some View {
+    private func comparisonList(report: BuildComparisonReport, palette: RivetPalette) -> some View {
         let baseInventory = store.inventories[report.baselineDigest]
         let candInventory = store.inventories[report.candidateDigest]
+        let sizeRows = buildSizeDeltaRows(
+            report: report,
+            baseline: baseInventory,
+            candidate: candInventory
+        )
 
-        // Header summary & digests
-        InspectorSectionCard(
-            title: "\(report.baselineName) → \(report.candidateName)",
-            subtitle: "Parser \(report.parserVersion)"
-        ) {
-            InspectorBadgePill(
-                text: "Observed",
-                tint: palette.statusVerified,
-                systemImage: "checkmark.seal"
-            )
-        } content: {
-            InspectorKeyValueRow(
-                label: "Baseline SHA-256",
-                value: InspectorFormatting.shortDigest(report.baselineDigest),
-                isTechnicalLTR: true
-            )
-            InspectorKeyValueRow(
-                label: "Candidate SHA-256",
-                value: InspectorFormatting.shortDigest(report.candidateDigest),
-                isTechnicalLTR: true
-            )
-        }
+        List {
+            Section {
+                heroDeltaMetrics(report: report, palette: palette)
 
-        // Separate Compressed vs Expanded total size delta cards
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 12) {
-                totalSizeDeltaCard(
-                    title: "Compressed Size",
-                    baselineBytes: report.sizeDelta.baselineCompressedBytes,
-                    candidateBytes: report.sizeDelta.candidateCompressedBytes,
-                    deltaBytes: report.sizeDelta.compressedDeltaBytes,
-                    certainty: report.sizeDelta.certainty,
-                    palette: palette
-                )
-                totalSizeDeltaCard(
-                    title: "Expanded Size",
-                    baselineBytes: report.sizeDelta.baselineExpandedBytes,
-                    candidateBytes: report.sizeDelta.candidateExpandedBytes,
-                    deltaBytes: report.sizeDelta.expandedDeltaBytes,
-                    certainty: report.sizeDelta.certainty,
-                    palette: palette
-                )
+                if !sizeRows.isEmpty {
+                    ComparisonCategoryGrowthBar(rows: sizeRows)
+                }
+
+                Picker("Comparison Section", selection: $selectedTab) {
+                    ForEach(ComparisonInspectorTab.allCases) { tab in
+                        Text(tab.title).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .listRowSeparator(.hidden)
             }
-            VStack(spacing: 12) {
-                totalSizeDeltaCard(
-                    title: "Compressed Size",
-                    baselineBytes: report.sizeDelta.baselineCompressedBytes,
-                    candidateBytes: report.sizeDelta.candidateCompressedBytes,
-                    deltaBytes: report.sizeDelta.compressedDeltaBytes,
-                    certainty: report.sizeDelta.certainty,
-                    palette: palette
-                )
-                totalSizeDeltaCard(
-                    title: "Expanded Size",
-                    baselineBytes: report.sizeDelta.baselineExpandedBytes,
-                    candidateBytes: report.sizeDelta.candidateExpandedBytes,
-                    deltaBytes: report.sizeDelta.expandedDeltaBytes,
-                    certainty: report.sizeDelta.certainty,
-                    palette: palette
-                )
-            }
-        }
 
-        // Quick action bar
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                quickActionButtons(report: report, palette: palette)
-            }
-            VStack(spacing: 8) {
-                quickActionButtons(report: report, palette: palette)
-            }
-        }
-
-        // Segmented comparison tabs (Sizes · ObjC & Swift APIs · Dependencies · Plist & Hardening)
-        ComparisonTabPillStrip(report: report, selectedTab: $selectedTab)
-
-        if selectedTab == .sizes {
-            let rows = buildSizeDeltaRows(
-                report: report,
-                baseline: baseInventory,
-                candidate: candInventory
-            )
-            if !rows.isEmpty {
-                ComparisonCategoryGrowthBar(rows: rows)
-
-                SizeDeltaTableCard(
-                    baselineLabel: report.baselineName,
-                    candidateLabel: report.candidateName,
-                    rows: rows
-                ) { selectedRow in
-                    if let category = ResourceCategory(rawValue: selectedRow.id) {
-                        selectedCategoryDetail = CategoryComparisonDetail(
-                            category: category,
-                            baselineName: report.baselineName,
-                            candidateName: report.candidateName,
-                            baselineDigest: report.baselineDigest,
-                            candidateDigest: report.candidateDigest,
-                            resourceDeltas: report.resourceDeltas.filter { $0.category == category },
-                            baselineEntries: baseInventory?.entries.filter { $0.category == category } ?? [],
-                            candidateEntries: candInventory?.entries.filter { $0.category == category } ?? []
+            if selectedTab == .sizes && !sizeRows.isEmpty {
+                Section("Category Breakdown") {
+                    ForEach(sizeRows) { row in
+                        categoryDeltaRow(
+                            row: row,
+                            report: report,
+                            baseInventory: baseInventory,
+                            candInventory: candInventory,
+                            palette: palette
                         )
                     }
                 }
             }
-        }
 
-        ComparisonSectionsBlock(report: report, tab: selectedTab) { item in
-            inspectedCoordinate = item
+            ComparisonSectionsBlock(report: report, tab: selectedTab) { item in
+                inspectedCoordinate = item
+            }
+
+            Section {
+                DisclosureGroup("Build Metadata", isExpanded: $isMetadataExpanded) {
+                    InspectorKeyValueRow(label: "Parser Version", value: report.parserVersion, isTechnicalLTR: true)
+                    InspectorKeyValueRow(
+                        label: "Baseline SHA-256",
+                        value: InspectorFormatting.shortDigest(report.baselineDigest, prefixLength: 16),
+                        isTechnicalLTR: true
+                    )
+                    InspectorKeyValueRow(
+                        label: "Candidate SHA-256",
+                        value: InspectorFormatting.shortDigest(report.candidateDigest, prefixLength: 16),
+                        isTechnicalLTR: true
+                    )
+                }
+                .tint(palette.accent)
+            }
         }
+        .listStyle(.insetGrouped)
+        .scrollEdgeEffectStyle(.soft, for: .all)
     }
 
     @ViewBuilder
-    private func totalSizeDeltaCard(
+    private func heroDeltaMetrics(report: BuildComparisonReport, palette: RivetPalette) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 16) {
+                deltaMetricColumn(
+                    title: "Expanded Delta",
+                    baselineBytes: report.sizeDelta.baselineExpandedBytes,
+                    candidateBytes: report.sizeDelta.candidateExpandedBytes,
+                    deltaBytes: report.sizeDelta.expandedDeltaBytes,
+                    palette: palette
+                )
+                Divider()
+                deltaMetricColumn(
+                    title: "Compressed Delta",
+                    baselineBytes: report.sizeDelta.baselineCompressedBytes,
+                    candidateBytes: report.sizeDelta.candidateCompressedBytes,
+                    deltaBytes: report.sizeDelta.compressedDeltaBytes,
+                    palette: palette
+                )
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                deltaMetricColumn(
+                    title: "Expanded Delta",
+                    baselineBytes: report.sizeDelta.baselineExpandedBytes,
+                    candidateBytes: report.sizeDelta.candidateExpandedBytes,
+                    deltaBytes: report.sizeDelta.expandedDeltaBytes,
+                    palette: palette
+                )
+                Divider()
+                deltaMetricColumn(
+                    title: "Compressed Delta",
+                    baselineBytes: report.sizeDelta.baselineCompressedBytes,
+                    candidateBytes: report.sizeDelta.candidateCompressedBytes,
+                    deltaBytes: report.sizeDelta.compressedDeltaBytes,
+                    palette: palette
+                )
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private func deltaMetricColumn(
         title: String,
         baselineBytes: UInt64,
         candidateBytes: UInt64,
         deltaBytes: Int64,
-        certainty: RivetAnalysis.EvidenceCertainty,
         palette: RivetPalette
     ) -> some View {
         let deltaTint: Color = deltaBytes > 0
             ? palette.statusWarning
             : (deltaBytes < 0 ? palette.statusVerified : palette.secondaryText)
 
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.secondaryText)
-                Spacer(minLength: 4)
-                InspectorBadgePill(
-                    text: certainty == .observed ? "Observed" : "Inferred",
-                    tint: certainty == .observed ? palette.statusVerified : palette.statusWarning,
-                    systemImage: certainty == .observed ? "checkmark.seal" : "questionmark.circle"
-                )
-            }
-
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.secondaryText)
             Text(verbatim: InspectorFormatting.formatSignedBytes(deltaBytes, locale: locale))
-                .font(.title3.weight(.semibold))
+                .font(.title2.bold())
                 .monospacedDigit()
                 .foregroundStyle(deltaTint)
-
             Text(
                 verbatim: "\(InspectorFormatting.formatBytes(baselineBytes, locale: locale)) → \(InspectorFormatting.formatBytes(candidateBytes, locale: locale))"
             )
             .font(.caption)
             .monospacedDigit()
-            .foregroundStyle(palette.primaryText)
+            .foregroundStyle(palette.secondaryText)
         }
-        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
     }
 
     @ViewBuilder
-    private func quickActionButtons(report: BuildComparisonReport, palette: RivetPalette) -> some View {
-        Button {
-            pinComparisonFinding(report)
-        } label: {
-            Label("Pin Finding", systemImage: "pin")
-                .font(.caption.weight(.semibold))
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.bordered)
+    private func categoryDeltaRow(
+        row: SizeDeltaRow,
+        report: BuildComparisonReport,
+        baseInventory: ArtifactInventory?,
+        candInventory: ArtifactInventory?,
+        palette: RivetPalette
+    ) -> some View {
+        let delta = row.expandedDeltaBytes
+        let tint: Color = delta > 0 ? palette.statusWarning : (delta < 0 ? palette.statusVerified : palette.secondaryText)
 
         Button {
-            openCodeEditor()
-        } label: {
-            Label("Open Code Editor", systemImage: "chevron.left.forwardslash.chevron.right")
-                .font(.caption.weight(.semibold))
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.bordered)
-
-        Button {
-            appState.presentedSheet = .reportExport
-        } label: {
-            Label("Export Report", systemImage: "square.and.arrow.up")
-                .font(.caption.weight(.semibold))
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(palette.graphiteAccent)
-    }
-
-    @ViewBuilder
-    private func emptyComparisonState(palette: RivetPalette) -> some View {
-        InspectorSectionCard(
-            title: "No Comparison Computed Yet",
-            subtitle: "Import two owned archives (baseline and candidate) to measure deltas."
-        ) {
-            Text("Rivet compares compressed and expanded bytes separately, matches binaries by (path, architecture), and flags ambiguous pairings.")
-                .font(.footnote)
-                .foregroundStyle(palette.secondaryText)
-
-            Button {
-                Task { await runComparison() }
-            } label: {
-                Label("Compare Selected Builds", systemImage: "arrow.left.arrow.right")
-                    .frame(maxWidth: .infinity)
+            if let category = ResourceCategory(rawValue: row.id) {
+                selectedCategoryDetail = CategoryComparisonDetail(
+                    category: category,
+                    baselineName: report.baselineName,
+                    candidateName: report.candidateName,
+                    baselineDigest: report.baselineDigest,
+                    candidateDigest: report.candidateDigest,
+                    resourceDeltas: report.resourceDeltas.filter { $0.category == category },
+                    baselineEntries: baseInventory?.entries.filter { $0.category == category } ?? [],
+                    candidateEntries: candInventory?.entries.filter { $0.category == category } ?? []
+                )
             }
-            .buttonStyle(.borderedProminent)
-            .tint(palette.graphiteAccent)
-            .disabled(isRunningComparison)
+        } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(row.title)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(palette.primaryText)
+                    if let subtitle = row.subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(palette.secondaryText)
+                    }
+                    Text(
+                        verbatim: "\(InspectorFormatting.formatBytes(UInt64(max(0, row.baselineExpandedBytes)), locale: locale)) → \(InspectorFormatting.formatBytes(UInt64(max(0, row.candidateExpandedBytes)), locale: locale))"
+                    )
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.tertiaryText)
+                }
+
+                Spacer(minLength: 8)
+
+                InspectorBadgePill(
+                    text: InspectorFormatting.formatSignedBytes(delta, locale: locale),
+                    tint: tint
+                )
+                Image(systemName: "chevron.forward")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.tertiaryText)
+                    .accessibilityHidden(true)
+            }
         }
+        .tint(palette.primaryText)
     }
+
+    // MARK: - Helpers & Actions
 
     private func buildSizeDeltaRows(
         report: BuildComparisonReport,
@@ -390,7 +385,7 @@ struct ComparisonInspectorView: View {
             summary: "Observed delta: Expanded \(expText), Compressed \(compText). \(report.resourceDeltas.count) resource delta(s), \(report.sectionDeltas.count) section delta(s).",
             coordinate: coord
         )
-        statusBanner = "Pinned comparison summary to Results."
+        appState.showToast("Pinned comparison summary")
     }
 
     private func openCodeEditor() {
@@ -409,7 +404,7 @@ struct ComparisonInspectorView: View {
         defer { isRunningComparison = false }
         do {
             _ = try await store.compareSelectedBuilds()
-            statusBanner = "Updated build comparison."
+            appState.showToast("Updated build comparison")
         } catch {
             appState.alertItem = AppAlertItem(
                 title: "Comparison Unavailable",

@@ -2,15 +2,13 @@ import RivetCore
 import RivetDesignSystem
 import SwiftUI
 
-/// Browses the active project's canonical 8 workspace folders (`Originals`, `Source`, `Evidence`,
-/// `Environments`, `Changes`, `Builds`, `Reports`, `Sessions`) with folder filter chips,
-/// immutable `Originals/` indicators, search, iOS 27 `swipeActionsContainer()` quick actions,
+/// Native inset-grouped workspace browser for the active project's canonical folders
+/// (`Originals`, `Source`, `Evidence`, `Environments`, `Changes`, `Builds`, `Reports`, `Sessions`)
+/// with native `.searchable`, `.refreshable`, toolbar folder filter `Menu`, swipe actions,
 /// and object-anchored inspector routing.
 struct ProjectFilesView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-
-    @ScaledMetric(relativeTo: .footnote) private var contentPadding: CGFloat = 14
 
     let appState: RivetAppState
     let onImportFile: () -> Void
@@ -24,280 +22,164 @@ struct ProjectFilesView: View {
         var id: WorkspaceFolder { folder }
     }
 
+    private struct FolderMenuItem: Identifiable {
+        let folder: WorkspaceFolder
+        let count: Int
+        var id: WorkspaceFolder { folder }
+    }
+
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
+        let grouped = groupedVisibleFiles
+        let trimmedQuery = filterQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        VStack(spacing: 0) {
-            topControlsBar(palette: palette)
-
-            Divider()
-                .overlay { palette.hairline }
-
-            folderFilterStrip(palette: palette)
-
-            Divider()
-                .overlay { palette.hairline }
-
-            filesListContent(palette: palette)
+        Group {
+            if grouped.isEmpty {
+                if !trimmedQuery.isEmpty {
+                    ContentUnavailableView.search(text: trimmedQuery)
+                } else {
+                    ContentUnavailableView {
+                        Label("No Workspace Files", systemImage: "folder")
+                    } description: {
+                        Text("Import an owned .ipa, .zip, .dylib, or .ips file into Originals/ to begin.")
+                    } actions: {
+                        Button("Import File", action: onImportFile)
+                            .buttonStyle(.glassProminent)
+                            .tint(palette.accent)
+                    }
+                }
+            } else {
+                List {
+                    ForEach(grouped) { section in
+                        Section {
+                            ForEach(section.files) { file in
+                                ProjectFileRowView(
+                                    file: file,
+                                    palette: palette,
+                                    onInspect: { openFileInMatchingInspector(file) },
+                                    onOpenHex: { openFileInHexInspector(file) },
+                                    onAttachToChat: { attachFileToChat(file) }
+                                )
+                            }
+                        } header: {
+                            folderSectionHeader(
+                                folder: section.folder,
+                                count: section.files.count,
+                                palette: palette
+                            )
+                        }
+                    }
+                }
+                .listStyle(.insetGrouped)
+                .refreshable {
+                    await appState.workspaceStore.refreshProjectFiles()
+                }
+            }
         }
-        .background { palette.canvas }
+        .searchable(text: $filterQuery, prompt: "Search files")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                folderFilterMenu
+                Button(action: onImportFile) {
+                    Label("Import File", systemImage: "square.and.arrow.down")
+                }
+            }
+        }
         .task {
             await appState.workspaceStore.refreshProjectFiles()
         }
     }
 
-    // MARK: - Controls & Folder Chips
+    // MARK: - Toolbar Filter Menu & Section Header
 
     @ViewBuilder
-    private func topControlsBar(palette: RivetPalette) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                searchField(palette: palette)
-                actionButtons(palette: palette)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                searchField(palette: palette)
-                HStack(spacing: 8) {
-                    actionButtons(palette: palette)
+    private var folderFilterMenu: some View {
+        let nonEmptyFolders = nonEmptyFolderMenuItems
+        let allCount = appState.workspaceStore.projectFiles.filter { !$0.isDirectory }.count
+
+        Menu {
+            Button {
+                selectedFolder = nil
+            } label: {
+                if selectedFolder == nil {
+                    Label("All (\(allCount))", systemImage: "checkmark")
+                } else {
+                    Text("All (\(allCount))")
                 }
             }
-        }
-        .padding(.horizontal, contentPadding)
-        .padding(.vertical, 8)
-        .background { palette.surface }
-    }
 
-    @ViewBuilder
-    private func searchField(palette: RivetPalette) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.caption)
-                .foregroundStyle(palette.secondaryText)
-                .accessibilityHidden(true)
-
-            TextField("Filter workspace files…", text: $filterQuery)
-                .font(.footnote)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled(true)
-
-            if !filterQuery.isEmpty {
-                Button {
-                    filterQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(palette.tertiaryText)
+            if !nonEmptyFolders.isEmpty {
+                Divider()
+                ForEach(nonEmptyFolders) { item in
+                    Button {
+                        selectedFolder = item.folder
+                    } label: {
+                        if selectedFolder == item.folder {
+                            Label("\(item.folder.rawValue) (\(item.count))", systemImage: "checkmark")
+                        } else {
+                            Label(
+                                "\(item.folder.rawValue) (\(item.count))",
+                                systemImage: ProjectFileRowView.iconForFolder(item.folder)
+                            )
+                        }
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear file filter")
             }
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .background {
-            RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                .fill(palette.elevatedSurface)
-        }
-    }
-
-    @ViewBuilder
-    private func actionButtons(palette: RivetPalette) -> some View {
-        Button(action: onImportFile) {
-            Label("Import", systemImage: "square.and.arrow.down")
-                .font(.caption.weight(.semibold))
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-
-        Button {
-            Task { await appState.workspaceStore.refreshProjectFiles() }
         } label: {
-            Image(systemName: "arrow.clockwise")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.primaryText)
+            Label(
+                selectedFolder?.rawValue ?? "Filter Folders",
+                systemImage: selectedFolder == nil
+                    ? "line.3.horizontal.decrease.circle"
+                    : "line.3.horizontal.decrease.circle.fill"
+            )
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .accessibilityLabel("Refresh workspace files")
+        .accessibilityLabel(selectedFolder.map { "Folder filter: \($0.rawValue)" } ?? "Filter workspace folders")
     }
 
     @ViewBuilder
-    private func folderFilterStrip(palette: RivetPalette) -> some View {
-        let allFiles = appState.workspaceStore.projectFiles.filter { !$0.isDirectory }
-
-        ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                folderChip(
-                    title: "All",
-                    count: allFiles.count,
-                    isSelected: selectedFolder == nil,
-                    isImmutable: false,
-                    palette: palette
-                ) {
-                    selectedFolder = nil
-                }
-
-                ForEach(WorkspaceFolder.allCases, id: \.self) { folder in
-                    let count = allFiles.filter { $0.folder == folder }.count
-                    folderChip(
-                        title: folder.rawValue,
-                        count: count,
-                        isSelected: selectedFolder == folder,
-                        isImmutable: folder == .originals,
-                        palette: palette
-                    ) {
-                        selectedFolder = (selectedFolder == folder) ? nil : folder
-                    }
-                }
-            }
-            .padding(.horizontal, contentPadding)
-            .padding(.vertical, 8)
-        }
-        .scrollIndicators(.hidden)
-        .background { palette.surface }
-    }
-
-    @ViewBuilder
-    private func folderChip(
-        title: String,
-        count: Int,
-        isSelected: Bool,
-        isImmutable: Bool,
-        palette: RivetPalette,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if isImmutable {
-                    Image(systemName: "lock.fill")
-                        .font(.caption2)
-                        .accessibilityHidden(true)
-                }
-                Text(title)
-                    .font(.caption.weight(isSelected ? .semibold : .medium))
-                Text("\(count)")
-                    .font(.caption2)
-                    .monospacedDigit()
-                    .foregroundStyle(isSelected ? palette.primaryText : palette.tertiaryText)
-            }
-            .foregroundStyle(isSelected ? palette.primaryText : palette.secondaryText)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background {
-                Capsule(style: .continuous)
-                    .fill(isSelected ? palette.quietUserBubble : palette.elevatedSurface)
-            }
-            .overlay {
-                Capsule(style: .continuous)
-                    .strokeBorder(
-                        isSelected ? palette.strongHairline : palette.hairline,
-                        lineWidth: contrast == .increased ? 1.25 : 0.75
-                    )
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - File List (with iOS 27 .swipeActionsContainer())
-
-    @ViewBuilder
-    private func filesListContent(palette: RivetPalette) -> some View {
-        let grouped = groupedVisibleFiles
-
-        if grouped.isEmpty {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("No Files in Selection")
-                        .font(.headline)
-                        .foregroundStyle(palette.primaryText)
-                    Text("Import an owned .ipa, .zip, .dylib, or .ips file into Originals/, or select a different workspace folder.")
-                        .font(.footnote)
-                        .foregroundStyle(palette.secondaryText)
-                    Button("Import Artifact…", action: onImportFile)
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                }
-                .padding(contentPadding)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
-                .padding(contentPadding)
-            }
-        } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    ForEach(grouped) { section in
-                        folderSectionView(folder: section.folder, files: section.files, palette: palette)
-                    }
-                }
-                .padding(contentPadding)
-            }
-            .swipeActionsContainer()
-        }
-    }
-
-    @ViewBuilder
-    private func folderSectionView(
+    private func folderSectionHeader(
         folder: WorkspaceFolder,
-        files: [ProjectFileEntry],
+        count: Int,
         palette: RivetPalette
     ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: ProjectFileRowView.iconForFolder(folder))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.secondaryText)
-                    .accessibilityHidden(true)
+        HStack(spacing: 6) {
+            Image(systemName: ProjectFileRowView.iconForFolder(folder))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(ProjectFileRowView.tintForFolder(folder, palette: palette))
+                .accessibilityHidden(true)
 
-                Text(folder.rawValue)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.primaryText)
-                    .accessibilityAddTraits(.isHeader)
+            Text(folder.rawValue)
 
-                if folder == .originals {
-                    Label("Immutable", systemImage: "lock.fill")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(palette.statusVerified)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background {
-                            Capsule(style: .continuous)
-                                .fill(palette.statusVerified.opacity(colorScheme == .dark ? 0.18 : 0.12))
-                        }
-                }
-
-                Spacer(minLength: 4)
-
-                Text("\(files.count)")
-                    .font(.caption2)
-                    .monospacedDigit()
-                    .foregroundStyle(palette.tertiaryText)
+            if folder == .originals {
+                Label("Immutable", systemImage: "lock.fill")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.statusVerified)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background {
+                        Capsule(style: .continuous)
+                            .fill(palette.statusVerified.opacity(colorScheme == .dark ? 0.18 : 0.12))
+                    }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background { palette.elevatedSurface.opacity(0.6) }
 
-            Divider()
-                .overlay { palette.hairline }
+            Spacer(minLength: 4)
 
-            ForEach(files) { file in
-                ProjectFileRowView(
-                    file: file,
-                    palette: palette,
-                    onInspect: { openFileInMatchingInspector(file) },
-                    onOpenHex: { openFileInHexInspector(file) },
-                    onAttachToChat: { attachFileToChat(file) }
-                )
-
-                if file.id != files.last?.id {
-                    Divider()
-                        .overlay { palette.hairline }
-                }
-            }
+            Text("\(count)")
+                .font(.caption2)
+                .monospacedDigit()
+                .foregroundStyle(palette.tertiaryText)
         }
-        .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
     }
 
     // MARK: - Filtering & Inspector Routing
+
+    private var nonEmptyFolderMenuItems: [FolderMenuItem] {
+        let files = appState.workspaceStore.projectFiles.filter { !$0.isDirectory }
+        return WorkspaceFolder.allCases.compactMap { folder in
+            let count = files.filter { $0.folder == folder }.count
+            return count > 0 ? FolderMenuItem(folder: folder, count: count) : nil
+        }
+    }
 
     private var groupedVisibleFiles: [FolderGroup] {
         let query = filterQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -319,6 +201,7 @@ struct ProjectFilesView: View {
             appState.chatViewModel.attachedPaths.append(file.relativePath)
             appState.chatViewModel.persistSession()
         }
+        appState.showToast("Attached \(file.name)", systemImage: "paperclip")
         appState.selectedSegment = .chat
     }
 

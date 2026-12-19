@@ -105,7 +105,7 @@ struct CategoryComparisonSheet: View {
                 .frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
-        .tint(palette.graphiteAccent)
+        .tint(palette.accent)
     }
 
     @ViewBuilder
@@ -172,7 +172,7 @@ struct CategoryComparisonSheet: View {
         switch kind {
         case .added: return palette.statusWarning
         case .removed: return palette.statusVerified
-        case .modified: return palette.graphiteAccent
+        case .modified: return palette.accent
         }
     }
 }

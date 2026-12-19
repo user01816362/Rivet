@@ -14,8 +14,12 @@ struct LiveVoiceDictationBanner: View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
         let hasText = !dictation.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-        VStack(alignment: .leading, spacing: 8) {
-            headerRow(isRecording: dictation.isRecording, isOnDevice: dictation.isOnDeviceEnforced, palette: palette)
+        VStack(alignment: .leading, spacing: 10) {
+            headerRow(
+                isRecording: dictation.isRecording,
+                isOnDevice: dictation.isOnDeviceEnforced,
+                palette: palette
+            )
 
             TextField(
                 "Speak or edit your prompt draft before inserting…",
@@ -24,15 +28,11 @@ struct LiveVoiceDictationBanner: View {
             )
             .font(.footnote)
             .lineLimit(2...5)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
             .background {
                 RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                    .fill(palette.surface)
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                    .strokeBorder(palette.hairline, lineWidth: contrast == .increased ? 1.25 : 0.75)
+                    .fill(palette.inputWell)
             }
 
             if let status = dictation.statusMessage, !status.isEmpty {
@@ -59,17 +59,13 @@ struct LiveVoiceDictationBanner: View {
                 }
             }
         }
-        .padding(10)
-        .background {
-            RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                .fill(palette.elevatedSurface)
-        }
+        .padding(12)
+        .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
         .overlay {
-            RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                .strokeBorder(
-                    dictation.isRecording ? palette.statusRunning : palette.hairline,
-                    lineWidth: contrast == .increased ? 1.25 : 0.75
-                )
+            if dictation.isRecording {
+                RoundedRectangle(cornerRadius: RivetMetrics.cardCornerRadius, style: .continuous)
+                    .strokeBorder(palette.statusError.opacity(0.6), lineWidth: 1)
+            }
         }
     }
 
@@ -78,7 +74,7 @@ struct LiveVoiceDictationBanner: View {
         HStack(spacing: 6) {
             Image(systemName: isRecording ? "waveform.circle.fill" : "mic.circle")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(isRecording ? palette.statusRunning : palette.secondaryText)
+                .foregroundStyle(isRecording ? palette.statusError : palette.secondaryText)
                 .accessibilityHidden(true)
 
             Text(isRecording ? "Listening…" : "Editable Voice Draft")
@@ -120,9 +116,8 @@ struct LiveVoiceDictationBanner: View {
             }
         } label: {
             Label(isRecording ? "Pause Mic" : "Record", systemImage: isRecording ? "stop.circle" : "mic.fill")
-                .font(.caption.weight(.semibold))
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.glass)
         .controlSize(.small)
     }
 
@@ -131,7 +126,7 @@ struct LiveVoiceDictationBanner: View {
         Button("Discard", role: .destructive) {
             appState.chatViewModel.cancelDictation()
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.glass)
         .controlSize(.small)
     }
 
@@ -141,10 +136,9 @@ struct LiveVoiceDictationBanner: View {
             appState.chatViewModel.applyDictationDraftToComposer()
         } label: {
             Label("Insert", systemImage: "text.insert")
-                .font(.caption.weight(.semibold))
         }
-        .buttonStyle(.borderedProminent)
-        .tint(palette.graphiteAccent)
+        .buttonStyle(.glassProminent)
+        .tint(palette.accent)
         .controlSize(.small)
         .disabled(!hasText)
     }

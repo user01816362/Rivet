@@ -36,9 +36,8 @@ private struct SmartDumpExportNotice: Equatable, Sendable {
     let manifestPath: String
 }
 
-/// Tabbed Pocket-RE Mach-O Workbench for `workspaceStore.inventories[artifactDigest]` featuring
-/// Overview, ObjC, Swift, Symbols, Strings, Deps, and Security tabs, true FTS5 pagination,
-/// 1-tap Smart Dump export (`SKILL.md` + `manifest.json`), and unpacked IPA binary hex jumps.
+/// Tabbed Mach-O Workbench built on native `List(.insetGrouped)`, `.toolbarTitleMenu` slice selection,
+/// native `.searchable` FTS5 indexing, and native Liquid Glass tab & toolbar controls.
 struct MachOInspectorView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -79,42 +78,145 @@ struct MachOInspectorView: View {
         return slices[clamped]
     }
 
+    private var sliceSubtitle: String {
+        if let binary = activeBinary, let slice = activeSlice {
+            let name = (binary.relativePath as NSString).lastPathComponent
+            return "\(name) · \(slice.architecture)"
+        }
+        if let inventory {
+            return "\(inventory.artifactKind.rawValue) · \(inventory.binaries.count) binary(ies)"
+        }
+        return "Digest \(InspectorFormatting.shortDigest(artifactDigest))"
+    }
+
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
+        @Bindable var vm = inspector
 
-        VStack(spacing: 0) {
-            tabPillStrip(palette: palette)
-            Divider().overlay { palette.hairline }
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+        Group {
+            if let inventory {
+                List {
                     if let exportNotice {
-                        smartDumpNoticeCard(exportNotice, palette: palette)
+                        smartDumpNoticeSection(exportNotice, palette: palette)
                     }
 
-                    if let inventory {
-                        if selectedTab == .overview {
-                            overviewTabContent(inventory: inventory, palette: palette)
-                        } else {
-                            deepTabContent(inventory: inventory, palette: palette)
+                    if !vm.evidenceSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || selectedTab == .overview {
+                        MachOEvidenceSearchCard(
+                            inspector: inspector,
+                            artifactDigest: artifactDigest
+                        ) { item in
+                            inspectedCoordinate = item
                         }
+                    }
+
+                    if selectedTab == .overview {
+                        MachOBundleMetadataHeader(inventory: inventory)
+
+                        Section("Mach-O Binaries (\(inventory.binaries.count))") {
+                            if inventory.binaries.isEmpty {
+                                Text("No readable Mach-O binaries were discovered inside this artifact.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(palette.secondaryText)
+                            } else {
+                                ForEach(inventory.binaries, id: \.relativePath) { binary in
+                                    MachOBinaryDisclosureCard(
+                                        binary: binary,
+                                        onOpenHexViewer: {
+                                            Task { await openUnpackedHex(binaryPath: binary.relativePath) }
+                                        },
+                                        onInspectCoordinate: { item in
+                                            inspectedCoordinate = item
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        MachOBundleCompanionSections(inventory: inventory)
+                    } else if let binary = activeBinary, let slice = activeSlice {
+                        MachODeepTabsView(
+                            tab: selectedTab,
+                            inventory: inventory,
+                            binary: binary,
+                            slice: slice,
+                            onInspectCoordinate: { item in inspectedCoordinate = item },
+                            onViewRenderedSource: { sheet in renderedHeaderSheet = sheet }
+                        )
                     } else {
-                        InspectorSectionCard(
-                            title: "Inventory Not Loaded",
-                            subtitle: "Digest \(InspectorFormatting.shortDigest(artifactDigest))"
-                        ) {
-                            Text("This artifact does not have a cached inventory in the active project yet.")
-                                .font(.footnote)
-                                .foregroundStyle(palette.secondaryText)
+                        Section {
+                            ContentUnavailableView(
+                                "No Mach-O Slice Available",
+                                systemImage: "cpu",
+                                description: Text("This artifact contains no readable Mach-O slices to inspect in the \(selectedTab.title) tab.")
+                            )
+                            .listRowBackground(Color.clear)
                         }
                     }
                 }
-                .padding()
+                .listStyle(.insetGrouped)
+                .scrollEdgeEffectStyle(.soft, for: .all)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    tabPillStrip(palette: palette)
+                }
+            } else {
+                ContentUnavailableView(
+                    "Inventory Not Loaded",
+                    systemImage: "doc.text.magnifyingglass",
+                    description: Text("This artifact (\(InspectorFormatting.shortDigest(artifactDigest))) does not have a cached inventory in the active project yet.")
+                )
             }
         }
-        .background { palette.canvas.ignoresSafeArea() }
         .navigationTitle(inventory?.artifactName ?? "Mach-O Inspector")
+        .navigationSubtitle(sliceSubtitle)
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(
+            text: $vm.evidenceSearchQuery,
+            prompt: "Search symbols, strings, entitlements…"
+        )
+        .onSubmit(of: .search) {
+            Task { await inspector.searchEvidence(artifactDigest: artifactDigest) }
+        }
+        .onChange(of: vm.evidenceSearchQuery) { _, newValue in
+            if newValue.isEmpty {
+                Task { await inspector.searchEvidence(artifactDigest: artifactDigest) }
+            }
+        }
+        .toolbarTitleMenu {
+            if let inventory, !inventory.binaries.isEmpty {
+                Section("Target Binary") {
+                    ForEach(inventory.binaries, id: \.relativePath) { binary in
+                        Button {
+                            selectedBinaryPath = binary.relativePath
+                            selectedSliceIndex = 0
+                        } label: {
+                            if binary.relativePath == activeBinary?.relativePath {
+                                Label(binary.relativePath, systemImage: "checkmark")
+                            } else {
+                                Text(verbatim: binary.relativePath)
+                            }
+                        }
+                    }
+                }
+
+                if let binary = activeBinary, binary.slices.count > 1 {
+                    Section("Architecture Slice") {
+                        ForEach(Array(binary.slices.enumerated()), id: \.offset) { idx, slice in
+                            Button {
+                                selectedSliceIndex = idx
+                            } label: {
+                                if idx == selectedSliceIndex {
+                                    Label(slice.architecture, systemImage: "checkmark")
+                                } else {
+                                    Text(slice.architecture)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text("No Mach-O slices available")
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 smartDumpMenu
@@ -129,7 +231,10 @@ struct MachOInspectorView: View {
             }
             ToolbarOverflowMenu {
                 Button {
-                    Task { await inspector.rebuildEvidenceIndex(artifactDigest: artifactDigest) }
+                    Task {
+                        await inspector.rebuildEvidenceIndex(artifactDigest: artifactDigest)
+                        appState.showToast("Rebuilt FTS5 index")
+                    }
                 } label: {
                     Label("Rebuild FTS5 Index", systemImage: "arrow.clockwise")
                 }
@@ -155,35 +260,33 @@ struct MachOInspectorView: View {
         }
     }
 
-    // MARK: - Tab Bar & Smart Dump Menu
+    // MARK: - Native Tab Strip & Smart Dump Controls
 
     @ViewBuilder
     private func tabPillStrip(palette: RivetPalette) -> some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 ForEach(MachOInspectorTab.allCases) { tab in
-                    let isSelected = selectedTab == tab
-                    Button {
-                        selectedTab = tab
-                    } label: {
-                        Text(tab.title)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(isSelected ? palette.canvas : palette.primaryText)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background {
-                                Capsule(style: .continuous)
-                                    .fill(isSelected ? palette.graphiteAccent : palette.elevatedSurface)
-                            }
+                    if selectedTab == tab {
+                        Button(tab.title) {
+                            selectedTab = tab
+                        }
+                        .buttonStyle(.glassProminent)
+                        .tint(palette.accent)
+                        .controlSize(.small)
+                    } else {
+                        Button(tab.title) {
+                            selectedTab = tab
+                        }
+                        .buttonStyle(.glass)
+                        .controlSize(.small)
                     }
-                    .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
         .scrollIndicators(.hidden)
-        .background { palette.surface }
     }
 
     @ViewBuilder
@@ -215,144 +318,29 @@ struct MachOInspectorView: View {
     }
 
     @ViewBuilder
-    private func smartDumpNoticeCard(_ notice: SmartDumpExportNotice, palette: RivetPalette) -> some View {
-        InspectorSectionCard(
-            title: "Smart Dump Exported",
-            subtitle: "Profile: \(notice.profileTitle)"
-        ) {
-            Button {
-                exportNotice = nil
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(palette.tertiaryText)
+    private func smartDumpNoticeSection(_ notice: SmartDumpExportNotice, palette: RivetPalette) -> some View {
+        Section {
+            HStack {
+                Label("Smart Dump Exported (\(notice.profileTitle))", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.statusVerified)
+                Spacer(minLength: 4)
+                Button("Dismiss") {
+                    exportNotice = nil
+                }
+                .buttonStyle(.glass)
+                .controlSize(.mini)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss export notice")
-        } content: {
             InspectorKeyValueRow(label: "SKILL.md", value: notice.skillPath, isTechnicalLTR: true)
             InspectorKeyValueRow(label: "manifest.json", value: notice.manifestPath, isTechnicalLTR: true)
             Button {
                 InspectorFormatting.copyToPasteboard("\(notice.skillPath)\n\(notice.manifestPath)")
+                appState.showToast("Copied Smart Dump paths")
             } label: {
                 Label("Copy Paths", systemImage: "doc.on.doc")
-                    .font(.caption.weight(.semibold))
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.glass)
             .controlSize(.small)
-        }
-    }
-
-    // MARK: - Overview & Deep Tab Content
-
-    @ViewBuilder
-    private func overviewTabContent(inventory: ArtifactInventory, palette: RivetPalette) -> some View {
-        MachOBundleMetadataHeader(inventory: inventory)
-        MachOEvidenceSearchCard(
-            inspector: inspector,
-            artifactDigest: artifactDigest
-        ) { item in
-            inspectedCoordinate = item
-        }
-
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Mach-O Binaries (\(inventory.binaries.count))")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.primaryText)
-                .accessibilityAddTraits(.isHeader)
-
-            if inventory.binaries.isEmpty {
-                InspectorSectionCard(title: "No Mach-O Slices Parsed") {
-                    Text("No readable Mach-O binaries were discovered inside this artifact.")
-                        .font(.caption)
-                        .foregroundStyle(palette.secondaryText)
-                }
-            } else {
-                ForEach(inventory.binaries, id: \.relativePath) { binary in
-                    MachOBinaryDisclosureCard(
-                        binary: binary,
-                        onOpenHexViewer: {
-                            Task { await openUnpackedHex(binaryPath: binary.relativePath) }
-                        },
-                        onInspectCoordinate: { item in
-                            inspectedCoordinate = item
-                        }
-                    )
-                }
-            }
-        }
-
-        MachOBundleCompanionSections(inventory: inventory)
-    }
-
-    @ViewBuilder
-    private func deepTabContent(inventory: ArtifactInventory, palette: RivetPalette) -> some View {
-        if let binary = activeBinary, let slice = activeSlice {
-            if inventory.binaries.count > 1 || binary.slices.count > 1 {
-                targetSliceSelectorCard(inventory: inventory, binary: binary, palette: palette)
-            }
-            MachODeepTabsView(
-                tab: selectedTab,
-                inventory: inventory,
-                binary: binary,
-                slice: slice,
-                onInspectCoordinate: { item in inspectedCoordinate = item },
-                onViewRenderedSource: { sheet in renderedHeaderSheet = sheet }
-            )
-        } else {
-            InspectorSectionCard(title: "No Mach-O Slice Available") {
-                Text("This artifact contains no readable Mach-O slices to inspect in the \(selectedTab.title) tab.")
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryText)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func targetSliceSelectorCard(
-        inventory: ArtifactInventory,
-        binary: MachOBinaryReport,
-        palette: RivetPalette
-    ) -> some View {
-        InspectorSectionCard(
-            title: "Active Target Slice",
-            subtitle: binary.relativePath
-        ) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    binaryAndSlicePickers(inventory: inventory, binary: binary)
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    binaryAndSlicePickers(inventory: inventory, binary: binary)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func binaryAndSlicePickers(inventory: ArtifactInventory, binary: MachOBinaryReport) -> some View {
-        if inventory.binaries.count > 1 {
-            Menu {
-                ForEach(inventory.binaries, id: \.relativePath) { item in
-                    Button(item.relativePath) {
-                        selectedBinaryPath = item.relativePath
-                        selectedSliceIndex = 0
-                    }
-                }
-            } label: {
-                Label((binary.relativePath as NSString).lastPathComponent, systemImage: "cpu")
-                    .font(.caption.weight(.semibold))
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-        }
-
-        if binary.slices.count > 1 {
-            Picker("Slice", selection: $selectedSliceIndex) {
-                ForEach(Array(binary.slices.enumerated()), id: \.offset) { idx, sl in
-                    Text(sl.architecture).tag(idx)
-                }
-            }
-            .pickerStyle(.segmented)
         }
     }
 
@@ -397,6 +385,7 @@ struct MachOInspectorView: View {
                 skillPath: receipt.skillMarkdownURL.path,
                 manifestPath: receipt.manifestURL.path
             )
+            appState.showToast("Exported \(label) Smart Dump")
         } catch {
             appState.alertItem = AppAlertItem(
                 title: "Smart Dump Failed",

@@ -156,13 +156,15 @@ public struct CompactDiffSummary: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
-/// Renders a compact unified diff card with adaptive green/red tinting, line numbers,
-/// strict LTR monospace isolation, and an optional "Open Full Diff" action.
+/// Renders a compact unified diff inside a clean borderless input well with adaptive green/red
+/// tinting, line numbers, strict LTR monospace isolation, and tactile full-diff navigation.
 public struct CompactDiffCard: View {
+    private static let wellCornerRadius: CGFloat = 12
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
 
-    @ScaledMetric(relativeTo: .footnote) private var headerPadding: CGFloat = 10
+    @ScaledMetric(relativeTo: .footnote) private var headerPadding: CGFloat = 12
     @ScaledMetric(relativeTo: .footnote) private var rowSpacing: CGFloat = 6
     @ScaledMetric(relativeTo: .caption) private var gutterWidth: CGFloat = 28
 
@@ -179,12 +181,10 @@ public struct CompactDiffCard: View {
 
     public var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
+        let shape = RoundedRectangle(cornerRadius: Self.wellCornerRadius, style: .continuous)
 
         VStack(alignment: .leading, spacing: 0) {
             header(palette: palette)
-
-            Divider()
-                .overlay { palette.hairline }
 
             ScrollView(.horizontal) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -196,7 +196,6 @@ public struct CompactDiffCard: View {
                 .padding(.vertical, 6)
             }
             .scrollIndicators(.automatic)
-            .background { palette.codeSurface }
             .rivetTechnicalLTR()
 
             if onOpenFullDiff != nil || diff.isTruncated {
@@ -205,7 +204,15 @@ public struct CompactDiffCard: View {
                 footer(palette: palette)
             }
         }
-        .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
+        .background {
+            shape.fill(palette.inputWell)
+        }
+        .overlay {
+            if contrast == .increased {
+                shape.strokeBorder(palette.hairline, lineWidth: 1)
+            }
+        }
+        .clipShape(shape)
     }
 
     @ViewBuilder
@@ -223,16 +230,16 @@ public struct CompactDiffCard: View {
             }
         }
         .padding(.horizontal, headerPadding)
-        .padding(.vertical, headerPadding * 0.8)
-        .background { palette.elevatedSurface.opacity(0.6) }
+        .padding(.top, headerPadding * 0.85)
+        .padding(.bottom, headerPadding * 0.5)
     }
 
     @ViewBuilder
     private func filePathView(palette: RivetPalette) -> some View {
         HStack(spacing: rowSpacing) {
             Image(systemName: "doc.badge.gearshape")
-                .font(.footnote)
-                .foregroundStyle(palette.secondaryText)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(palette.accent)
                 .accessibilityHidden(true)
             Text(verbatim: diff.filePath)
                 .font(.footnote.weight(.medium))
@@ -348,9 +355,9 @@ public struct CompactDiffCard: View {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                 }
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.graphiteAccent)
+                .foregroundStyle(palette.accent)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.rivetTactile)
         }
     }
 

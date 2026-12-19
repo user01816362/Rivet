@@ -5,9 +5,9 @@ import RivetCore
 import RivetDesignSystem
 import SwiftUI
 
-/// Primary per-project conversation surface featuring a quiet context header,
-/// starter prompts, lazy streaming transcript with 48pt bottom-proximity scroll tracking,
-/// New Reply pill, inline search, queued follow-ups, and multiline composer.
+/// Primary per-project conversation surface with edge-to-edge Liquid Glass scrolling,
+/// native toolbar controls, native `.searchable`, memoized Markdown rendering,
+/// 48pt bottom-proximity tracking with floating Jump-to-Latest, and a floating glass composer.
 struct ProjectChatView: View {
     private static let bottomAnchorID = "rivet-chat-bottom-anchor"
     private static let bottomThresholdPoints: CGFloat = 48
@@ -16,173 +16,34 @@ struct ProjectChatView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @ScaledMetric(relativeTo: .body) private var contentPadding: CGFloat = 14
+    @ScaledMetric(relativeTo: .body) private var contentPadding: CGFloat = 16
     @ScaledMetric(relativeTo: .body) private var messageSpacing: CGFloat = 14
 
     let appState: RivetAppState
 
-    @State private var isSearchVisible = false
+    @State private var markdownCache = MarkdownBlockMemoCache()
     @State private var isNearBottom = true
     @State private var isFollowingBottom = true
     @State private var isUserInteractingWithScroll = false
     @State private var hasUnreadReply = false
 
     var body: some View {
-        let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
-        let chat = appState.chatViewModel
-
-        VStack(spacing: 0) {
-            projectContextBar(palette: palette)
-
-            if isSearchVisible || !chat.threadSearchQuery.isEmpty {
-                Divider()
-                    .overlay { palette.hairline }
-                threadSearchBar(palette: palette)
-            }
-
-            Divider()
-                .overlay { palette.hairline }
-
-            transcriptArea(palette: palette)
-
-            if !chat.queuedFollowUps.isEmpty {
-                Divider()
-                    .overlay { palette.hairline }
-                QueuedFollowUpsStrip(appState: appState)
-            }
-
-            Divider()
-                .overlay { palette.hairline }
-
-            ChatComposerView(appState: appState)
-        }
-        .background { palette.canvas }
-    }
-
-    // MARK: - Context Header & Search
-
-    @ViewBuilder
-    private func projectContextBar(palette: RivetPalette) -> some View {
-        let projectName = appState.workspaceStore.activeProject?.name ?? "Workspace"
-        let deltaLabel = activeDeltaSummary
-
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                contextIdentity(projectName: projectName, deltaLabel: deltaLabel, palette: palette)
-                Spacer(minLength: 6)
-                contextTrailingControls(palette: palette)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                contextIdentity(projectName: projectName, deltaLabel: deltaLabel, palette: palette)
-                contextTrailingControls(palette: palette)
-            }
-        }
-        .padding(.horizontal, contentPadding)
-        .padding(.vertical, 8)
-        .background { palette.surface }
-    }
-
-    @ViewBuilder
-    private func contextIdentity(
-        projectName: String,
-        deltaLabel: String,
-        palette: RivetPalette
-    ) -> some View {
-        HStack(spacing: 6) {
-            Text(projectName)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(palette.primaryText)
-                .lineLimit(1)
-
-            Text(verbatim: "·")
-                .foregroundStyle(palette.tertiaryText)
-                .accessibilityHidden(true)
-
-            Text(deltaLabel)
-                .font(.caption)
-                .foregroundStyle(palette.secondaryText)
-                .lineLimit(1)
-
-            executionBadge(palette: palette)
-        }
-    }
-
-    @ViewBuilder
-    private func executionBadge(palette: RivetPalette) -> some View {
-        let info = executionLocationSummary
-        HStack(spacing: 4) {
-            Image(systemName: info.icon)
-                .font(.caption2)
-                .accessibilityHidden(true)
-            Text(info.label)
-                .font(.caption2.weight(.medium))
-        }
-        .foregroundStyle(info.isRemote ? palette.statusWarning : palette.secondaryText)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background {
-            Capsule(style: .continuous)
-                .fill(palette.elevatedSurface)
-        }
-    }
-
-    @ViewBuilder
-    private func contextTrailingControls(palette: RivetPalette) -> some View {
-        HStack(spacing: 8) {
-            Button {
-                isSearchVisible.toggle()
-                if !isSearchVisible {
-                    appState.chatViewModel.threadSearchQuery = ""
-                }
-            } label: {
-                Image(systemName: isSearchVisible ? "magnifyingglass.circle.fill" : "magnifyingglass")
-                    .font(.subheadline)
-                    .foregroundStyle(palette.secondaryText)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Search Thread")
-
-            ChatControlsMenu(appState: appState)
-        }
-    }
-
-    @ViewBuilder
-    private func threadSearchBar(palette: RivetPalette) -> some View {
         @Bindable var bindableChat = appState.chatViewModel
-        let count = filteredMessages.count
+        let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.caption)
-                .foregroundStyle(palette.secondaryText)
-                .accessibilityHidden(true)
-
-            TextField("Search messages in this project…", text: $bindableChat.threadSearchQuery)
-                .font(.footnote)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled(true)
-
-            if !appState.chatViewModel.threadSearchQuery.isEmpty {
-                Text("\(count) match(es)")
-                    .font(.caption2)
-                    .monospacedDigit()
-                    .foregroundStyle(palette.tertiaryText)
-
-                Button {
-                    appState.chatViewModel.threadSearchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(palette.tertiaryText)
+        transcriptArea(palette: palette)
+            .background { palette.canvas.ignoresSafeArea() }
+            .searchable(text: $bindableChat.threadSearchQuery, prompt: "Search conversation")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ChatControlsMenu(appState: appState)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
             }
-        }
-        .padding(.horizontal, contentPadding)
-        .padding(.vertical, 8)
-        .background { palette.surface }
+            .onChange(of: appState.workspaceStore.activeProject?.id) { _, _ in
+                markdownCache.clear()
+                isFollowingBottom = true
+                hasUnreadReply = false
+            }
     }
 
     // MARK: - Transcript & Scroll Tracking
@@ -192,6 +53,7 @@ struct ProjectChatView: View {
         let chat = appState.chatViewModel
         let visibleMessages = filteredMessages
         let latestAssistantID = visibleMessages.last(where: { $0.role == .assistant })?.id
+        let showJumpToLatest = !isFollowingBottom && (!visibleMessages.isEmpty || hasUnreadReply || chat.isGenerating)
 
         ScrollViewReader { proxy in
             ScrollView {
@@ -205,7 +67,8 @@ struct ProjectChatView: View {
                             ChatMessageRowView(
                                 appState: appState,
                                 message: message,
-                                isLatestAssistant: message.id == latestAssistantID
+                                isLatestAssistant: message.id == latestAssistantID,
+                                markdownCache: markdownCache
                             )
                             .id(message.id)
                         }
@@ -221,9 +84,12 @@ struct ProjectChatView: View {
                         .id(Self.bottomAnchorID)
                 }
                 .padding(.horizontal, contentPadding)
-                .padding(.vertical, contentPadding)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
             }
+            .scrollEdgeEffectStyle(.soft, for: .all)
             .scrollDismissesKeyboard(.interactively)
+            .defaultScrollAnchor(.bottom)
             .onScrollPhaseChange { _, newPhase in
                 if newPhase == .interacting || newPhase == .decelerating {
                     isUserInteractingWithScroll = true
@@ -247,12 +113,13 @@ struct ProjectChatView: View {
                     isFollowingBottom = false
                 }
             }
-            .overlay(alignment: .bottom) {
-                if !isFollowingBottom && (hasUnreadReply || chat.isGenerating) {
-                    newReplyButton(palette: palette) {
-                        scrollToBottom(proxy: proxy, animated: !reduceMotion)
-                    }
-                    .padding(.bottom, 12)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                bottomFloatingChrome(
+                    showJumpToLatest: showJumpToLatest,
+                    hasUnread: hasUnreadReply || chat.isGenerating,
+                    palette: palette
+                ) {
+                    scrollToBottom(proxy: proxy, animated: !reduceMotion)
                 }
             }
             .onAppear {
@@ -281,29 +148,48 @@ struct ProjectChatView: View {
     }
 
     @ViewBuilder
-    private func newReplyButton(palette: RivetPalette, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.down")
-                    .font(.caption.weight(.semibold))
-                    .accessibilityHidden(true)
-                Text("New Reply")
-                    .font(.footnote.weight(.semibold))
+    private func bottomFloatingChrome(
+        showJumpToLatest: Bool,
+        hasUnread: Bool,
+        palette: RivetPalette,
+        onJumpToLatest: @escaping () -> Void
+    ) -> some View {
+        VStack(spacing: 8) {
+            if showJumpToLatest {
+                HStack {
+                    Spacer(minLength: 0)
+                    jumpToLatestButton(hasUnread: hasUnread, palette: palette, action: onJumpToLatest)
+                }
+                .padding(.horizontal, contentPadding)
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
             }
-            .foregroundStyle(palette.primaryText)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background {
-                Capsule(style: .continuous)
-                    .fill(palette.elevatedSurface)
+
+            if !appState.chatViewModel.queuedFollowUps.isEmpty {
+                QueuedFollowUpsStrip(appState: appState)
+                    .padding(.horizontal, contentPadding)
             }
-            .overlay {
-                Capsule(style: .continuous)
-                    .strokeBorder(palette.strongHairline, lineWidth: contrast == .increased ? 1.25 : 0.75)
-            }
+
+            ChatComposerView(appState: appState)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Jump to new reply")
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: showJumpToLatest)
+    }
+
+    @ViewBuilder
+    private func jumpToLatestButton(
+        hasUnread: Bool,
+        palette: RivetPalette,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: "arrow.down")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(hasUnread ? palette.accent : palette.primaryText)
+                .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .frame(minWidth: 44, minHeight: 44)
+        .accessibilityLabel(hasUnread ? "Jump to new reply" : "Jump to latest message")
     }
 
     // MARK: - Helpers
@@ -329,41 +215,11 @@ struct ProjectChatView: View {
         }
     }
 
-    private var activeDeltaSummary: String {
-        let store = appState.workspaceStore
-        let baseOrig = store.activeProject?.activeBaselineDigest.flatMap { digest in
-            store.originals.first { $0.digest == digest }
-        }
-        let candOrig = store.activeProject?.activeCandidateDigest.flatMap { digest in
-            store.originals.first { $0.digest == digest }
-        }
-        if let baseOrig, let candOrig, baseOrig.digest != candOrig.digest {
-            let lhs = baseOrig.label ?? baseOrig.originalFilename
-            let rhs = candOrig.label ?? candOrig.originalFilename
-            return "\(lhs) → \(rhs)"
-        }
-        return "\(store.originals.count) original(s)"
-    }
-
-    private var executionLocationSummary: (label: String, icon: String, isRemote: Bool) {
-        if !appState.aiEnabled {
-            return ("Offline · AI Off", "cpu", false)
-        }
-        if appState.workspaceStore.activeProject?.networkOptOut == true {
-            return ("Offline · Opt-Out", "wifi.slash", false)
-        }
-        let deployment = appState.chatViewModel.selectedDeployment()
-        if deployment.isLocal {
-            return ("On-Device", "iphone", false)
-        }
-        return ("Remote · \(ChatProviderDisplay.shortName(for: deployment.provider))", "cloud", true)
-    }
-
     private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
         isFollowingBottom = true
         hasUnreadReply = false
         if animated {
-            withAnimation(.easeOut(duration: 0.2)) {
+            withAnimation(.snappy(duration: 0.22)) {
                 proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom)
             }
         } else {

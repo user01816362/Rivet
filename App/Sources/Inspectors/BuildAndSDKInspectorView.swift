@@ -5,7 +5,8 @@ import RivetWorkbench
 import SwiftUI
 
 /// Pre-build configuration inspector, transactional SDK Manager, Milestone 4 RivetMath library proof,
-/// honest 6-stage build preflight, `CollapsibleLogView`, and jump-to-line `CompilerDiagnostic` list.
+/// honest 6-stage build preflight, `CollapsibleLogView`, and jump-to-line `CompilerDiagnostic` list
+/// rebuilt on native `List(.insetGrouped)`.
 struct BuildAndSDKInspectorView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -25,31 +26,30 @@ struct BuildAndSDKInspectorView: View {
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                preBuildConfigurationCard(palette: palette)
+        List {
+            preBuildConfigurationSection(palette: palette)
 
-                if let result = inspector.lastBuildResult {
-                    BuildPipelineResultSection(
-                        result: result,
-                        parsedDiagnostics: inspector.parseCompilerDiagnostics(log: result.logText)
-                    ) { diagnostic in
-                        jumpToDiagnostic(diagnostic)
-                    }
+            if let result = inspector.lastBuildResult {
+                BuildPipelineResultSection(
+                    result: result,
+                    parsedDiagnostics: inspector.parseCompilerDiagnostics(log: result.logText)
+                ) { diagnostic in
+                    jumpToDiagnostic(diagnostic)
                 }
-
-                mathLibraryProofCard(palette: palette)
-
-                BuildSDKManagerCard(
-                    installedSDKs: inspector.installedSDKs,
-                    onRefresh: { Task { await inspector.refreshInstalledSDKs() } },
-                    onRequestRollback: { sdk in sdkToRollback = sdk }
-                )
             }
-            .padding()
+
+            mathLibraryProofSection(palette: palette)
+
+            BuildSDKManagerCard(
+                installedSDKs: inspector.installedSDKs,
+                onRefresh: { Task { await inspector.refreshInstalledSDKs() } },
+                onRequestRollback: { sdk in sdkToRollback = sdk }
+            )
         }
-        .background { palette.canvas.ignoresSafeArea() }
+        .listStyle(.insetGrouped)
+        .scrollEdgeEffectStyle(.soft, for: .all)
         .navigationTitle("Build & SDKs")
+        .navigationSubtitle(inspector.buildSpec.targetTriple)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -80,66 +80,37 @@ struct BuildAndSDKInspectorView: View {
     }
 
     @ViewBuilder
-    private func preBuildConfigurationCard(palette: RivetPalette) -> some View {
+    private func preBuildConfigurationSection(palette: RivetPalette) -> some View {
         let spec = inspector.buildSpec
 
-        InspectorSectionCard(
-            title: "Pre-Build Configuration",
-            subtitle: "Reviewed before any compile, link, package, or sign action"
-        ) {
-            InspectorBadgePill(
-                text: spec.executionLocation == .remoteRunner ? "REMOTE" : executionLabel(spec.executionLocation),
-                tint: spec.executionLocation == .remoteRunner ? palette.statusWarning : palette.graphiteAccent,
-                systemImage: spec.executionLocation == .remoteRunner ? "cloud" : "desktopcomputer"
-            )
-        } content: {
+        Section {
+            Picker("Target Kind", selection: targetKindBinding) {
+                ForEach(BuildTargetKind.allCases, id: \.self) { kind in
+                    Text(targetKindLabel(kind)).tag(kind)
+                }
+            }
+
+            Picker("Configuration", selection: configurationBinding) {
+                ForEach(BuildConfigurationMode.allCases, id: \.self) { mode in
+                    Text(mode.rawValue.capitalized).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            Picker("Execution Location", selection: executionLocationBinding) {
+                ForEach(BuildExecutionLocation.allCases, id: \.self) { loc in
+                    Text(executionLabel(loc)).tag(loc)
+                }
+            }
+
             if spec.executionLocation == .remoteRunner {
-                Text("Remote execution selected: builds run on an explicitly approved remote host and are labeled REMOTE. Linux shared objects (.so) never stand in for Apple .dylib targets.")
-                    .font(.caption2)
-                    .foregroundStyle(palette.statusWarning)
+                Label(
+                    "Remote execution runs on an explicitly approved remote host and is labeled REMOTE. Linux shared objects (.so) never stand in for Apple .dylib targets.",
+                    systemImage: "cloud"
+                )
+                .font(.caption)
+                .foregroundStyle(palette.statusWarning)
             }
-
-            HStack {
-                Text("Target Kind")
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryText)
-                Spacer(minLength: 8)
-                Picker("Target Kind", selection: targetKindBinding) {
-                    ForEach(BuildTargetKind.allCases, id: \.self) { kind in
-                        Text(targetKindLabel(kind)).tag(kind)
-                    }
-                }
-                .pickerStyle(.menu)
-            }
-
-            HStack {
-                Text("Configuration")
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryText)
-                Spacer(minLength: 8)
-                Picker("Configuration", selection: configurationBinding) {
-                    ForEach(BuildConfigurationMode.allCases, id: \.self) { mode in
-                        Text(mode.rawValue.capitalized).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 180)
-            }
-
-            HStack {
-                Text("Execution Location")
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryText)
-                Spacer(minLength: 8)
-                Picker("Execution Location", selection: executionLocationBinding) {
-                    ForEach(BuildExecutionLocation.allCases, id: \.self) { loc in
-                        Text(executionLabel(loc)).tag(loc)
-                    }
-                }
-                .pickerStyle(.menu)
-            }
-
-            Divider().overlay { palette.hairline }
 
             InspectorKeyValueRow(label: "Languages", value: spec.languages.joined(separator: ", "))
             InspectorKeyValueRow(label: "SDK", value: spec.sdkName, isTechnicalLTR: true)
@@ -156,31 +127,36 @@ struct BuildAndSDKInspectorView: View {
             )
 
             Button {
-                Task { await inspector.runBuildPreflight() }
+                Task {
+                    await inspector.runBuildPreflight()
+                    appState.showToast("Preflight check complete")
+                }
             } label: {
                 Label("Run Honest Preflight Check", systemImage: "play.circle")
-                    .font(.caption.weight(.semibold))
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(palette.graphiteAccent)
+            .buttonStyle(.glassProminent)
+            .tint(palette.accent)
+        } header: {
+            Text("Pre-Build Configuration")
+        } footer: {
+            Text("Reviewed before any compile, link, package, or sign action.")
         }
     }
 
     @ViewBuilder
-    private func mathLibraryProofCard(palette: RivetPalette) -> some View {
-        InspectorSectionCard(
-            title: "Math Library Proof (Milestone 4)",
-            subtitle: "Owned RivetMath .dylib + companion harness fixture"
-        ) {
-            InspectorBadgePill(
-                text: inspector.mathFixtureGenerated ? "Fixture Ready" : "Not Generated",
-                tint: inspector.mathFixtureGenerated ? palette.statusVerified : palette.secondaryText
-            )
-        } content: {
-            Text("Generates the owned RivetMath dynamic library (MH_DYLIB, arm64) embedding 'RIVET_MATH_VER=1.0.0' in __DATA,__const plus its Swift Package and harness source.")
-                .font(.caption)
-                .foregroundStyle(palette.secondaryText)
+    private func mathLibraryProofSection(palette: RivetPalette) -> some View {
+        Section {
+            HStack {
+                Text("Owned RivetMath .dylib")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.primaryText)
+                Spacer(minLength: 4)
+                InspectorBadgePill(
+                    text: inspector.mathFixtureGenerated ? "Fixture Ready" : "Not Generated",
+                    tint: inspector.mathFixtureGenerated ? palette.statusVerified : palette.secondaryText
+                )
+            }
 
             if let bundle = inspector.mathFixtureBundle {
                 InspectorKeyValueRow(
@@ -196,28 +172,36 @@ struct BuildAndSDKInspectorView: View {
             }
 
             Button {
-                Task { await inspector.generateMathLibraryProofFixture() }
+                Task {
+                    await inspector.generateMathLibraryProofFixture()
+                    appState.showToast("Generated RivetMath proof")
+                }
             } label: {
                 Label(
                     inspector.mathFixtureGenerated ? "Regenerate RivetMath Proof" : "Generate RivetMath Proof",
                     systemImage: "function"
                 )
-                .font(.caption.weight(.semibold))
                 .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(palette.graphiteAccent)
+            .buttonStyle(.glassProminent)
+            .tint(palette.accent)
 
             if inspector.mathFixtureGenerated {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 10) {
                         mathInspectionButtons()
                     }
                     VStack(spacing: 8) {
                         mathInspectionButtons()
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
+        } header: {
+            Text("Math Library Proof")
+        } footer: {
+            Text("Generates the owned RivetMath dynamic library (MH_DYLIB, arm64) embedding 'RIVET_MATH_VER=1.0.0' in __DATA,__const plus its Swift Package and harness source.")
         }
     }
 
@@ -227,21 +211,21 @@ struct BuildAndSDKInspectorView: View {
             appState.openInspector(.hexPatch(relativePath: "Builds/MathProof/Builds/libRivetMath.dylib"))
         } label: {
             Label("Hex & Patch Dylib", systemImage: "number.square")
-                .font(.caption.weight(.medium))
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.glass)
 
         Button {
             Task { await inspectMathDylibInMachO() }
         } label: {
             Label(isImportingMathDylib ? "Indexing…" : "Mach-O Inspect", systemImage: "cpu")
-                .font(.caption.weight(.medium))
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.glass)
         .disabled(isImportingMathDylib)
     }
+
+    // MARK: - Bindings & Helpers
 
     private var targetKindBinding: Binding<BuildTargetKind> {
         Binding(

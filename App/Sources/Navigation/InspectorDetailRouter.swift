@@ -3,21 +3,36 @@ import RivetDesignSystem
 import SwiftUI
 
 /// Routes `InspectorSelection?` cleanly to all 8 object-anchored Inspector views
-/// and provides a calm empty-state workspace launcher on wider screens when nothing is selected.
+/// and presents a native `ContentUnavailableView` quick launcher when nothing is selected.
 struct InspectorDetailRouter: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @ScaledMetric(relativeTo: .body) private var emptyPadding: CGFloat = 24
-    @ScaledMetric(relativeTo: .body) private var emptySpacing: CGFloat = 14
 
-    let appState: RivetAppState
-    let selection: InspectorSelection?
+    private let appState: RivetAppState
+    private let explicitSelection: InspectorSelection?
+    private let usesExplicitSelection: Bool
+
+    init(appState: RivetAppState) {
+        self.appState = appState
+        self.explicitSelection = nil
+        self.usesExplicitSelection = false
+    }
+
+    init(appState: RivetAppState, selection: InspectorSelection?) {
+        self.appState = appState
+        self.explicitSelection = selection
+        self.usesExplicitSelection = true
+    }
+
+    private var resolvedSelection: InspectorSelection? {
+        usesExplicitSelection ? explicitSelection : appState.inspectorViewModel.selection
+    }
 
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
         Group {
-            if let selection {
+            if let selection = resolvedSelection {
                 routedInspector(for: selection)
                     .navigationTitle(selection.title)
                     .navigationBarTitleDisplayMode(.inline)
@@ -54,123 +69,45 @@ struct InspectorDetailRouter: View {
         }
     }
 
-    // MARK: - Empty Detail State (Regular / iPad 3-Pane)
+    // MARK: - Native Empty State
 
     @ViewBuilder
     private func emptySelectionPlaceholder(palette: RivetPalette) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: emptySpacing) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Image(systemName: "doc.text.magnifyingglass")
-                        .font(.title2)
-                        .foregroundStyle(palette.secondaryText)
-                        .accessibilityHidden(true)
-
-                    Text("Select Evidence or a Workspace Object")
-                        .font(.headline)
-                        .foregroundStyle(palette.primaryText)
-                        .accessibilityAddTraits(.isHeader)
-
-                    Text("Tap any size table row, evidence chip, diff card, or file in the project to inspect underlying Mach-O records, source diffs, hex slices, or build status side by side.")
-                        .font(.callout)
-                        .foregroundStyle(palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Divider()
-                    .overlay { palette.hairline }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Quick Open")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.secondaryText)
-
-                    suggestionButton(
-                        title: "Compare Builds",
-                        subtitle: "Measure compressed & expanded deltas across matched slices",
-                        systemImage: "arrow.left.arrow.right",
-                        palette: palette
-                    ) {
-                        openComparison()
-                    }
-
-                    suggestionButton(
-                        title: "Inspect Mach-O",
-                        subtitle: "Browse headers, segments, dependencies, symbols, and FTS5 index",
-                        systemImage: "cpu",
-                        palette: palette
-                    ) {
-                        openFirstMachO()
-                    }
-
-                    suggestionButton(
-                        title: "Open Source",
-                        subtitle: "Edit working copy with Myers unified diffs and verified checkpoints",
-                        systemImage: "chevron.left.forwardslash.chevron.right",
-                        palette: palette
-                    ) {
-                        openDefaultSource()
-                    }
-
-                    suggestionButton(
-                        title: "Terminal & Environments",
-                        subtitle: "Open an isolated workspace shell or inspect storage leases",
-                        systemImage: "terminal",
-                        palette: palette
-                    ) {
-                        appState.openInspector(.terminal)
-                    }
-                }
+        ContentUnavailableView {
+            Label("Select Evidence or a File", systemImage: "doc.text.magnifyingglass")
+        } description: {
+            Text("Tap any build comparison, evidence chip, Mach-O binary, or source file to inspect details here.")
+        } actions: {
+            Button {
+                openComparison()
+            } label: {
+                Label("Compare Builds", systemImage: "arrow.left.arrow.right")
             }
-            .padding(emptyPadding)
-            .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
-            .padding(emptyPadding)
-            .frame(maxWidth: 520, alignment: .leading)
+            .buttonStyle(.glassProminent)
+            .tint(palette.accent)
+
+            Button {
+                openFirstMachO()
+            } label: {
+                Label("Inspect Mach-O", systemImage: "cpu")
+            }
+            .buttonStyle(.glass)
+
+            Button {
+                openDefaultSource()
+            } label: {
+                Label("Open Source", systemImage: "chevron.left.forwardslash.chevron.right")
+            }
+            .buttonStyle(.glass)
+
+            Button {
+                appState.openInspector(.terminal)
+            } label: {
+                Label("Terminal", systemImage: "terminal")
+            }
+            .buttonStyle(.glass)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    @ViewBuilder
-    private func suggestionButton(
-        title: String,
-        subtitle: String,
-        systemImage: String,
-        palette: RivetPalette,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: systemImage)
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(palette.graphiteAccent)
-                    .frame(width: 24)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(palette.primaryText)
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: "chevron.forward")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(palette.tertiaryText)
-                    .accessibilityHidden(true)
-            }
-            .padding(12)
-            .background {
-                RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                    .fill(palette.elevatedSurface)
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Actions
@@ -188,7 +125,7 @@ struct InspectorDetailRouter: View {
                 appState.alertItem = AppAlertItem(
                     title: "Comparison Unavailable",
                     message: error.localizedDescription,
-                    nextAction: "Import at least two builds into Originals/ first."
+                    nextAction: "Import at least two builds into this project first."
                 )
             }
         }
@@ -203,9 +140,9 @@ struct InspectorDetailRouter: View {
             appState.openInspector(.machO(artifactDigest: digest))
         } else {
             appState.alertItem = AppAlertItem(
-                title: "No Artifact Imported",
-                message: "Import an owned .ipa, .zip, or Mach-O binary into Originals/ to inspect its slices.",
-                nextAction: "Use Import File in the toolbar or Projects sidebar."
+                title: "No Build Imported",
+                message: "Import an IPA, archive, or Mach-O binary to inspect its slices and symbols.",
+                nextAction: "Use Import Artifact in the toolbar or Projects."
             )
         }
     }

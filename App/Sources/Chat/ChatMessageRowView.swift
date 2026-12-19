@@ -4,18 +4,19 @@ import RivetDesignSystem
 import SwiftUI
 import UIKit
 
-/// Renders a single committed transcript message: quiet trailing Graphite bubble for the user,
-/// full-width selectable `MarkdownDocumentView` for Rivet with inline inspectable cards,
-/// quick Atlas actions, interrupted-turn recovery, and context menu actions.
+/// Renders a single committed transcript message: crisp borderless Precision Cobalt user bubble
+/// on the trailing edge, and calm full-width memoized Markdown prose for Rivet with inline cards,
+/// tactile quick actions, interrupted-turn recovery, and context menu actions.
 struct ChatMessageRowView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @ScaledMetric(relativeTo: .body) private var bubblePadding: CGFloat = 12
+
     @ScaledMetric(relativeTo: .footnote) private var stackSpacing: CGFloat = 10
 
     let appState: RivetAppState
     let message: ChatMessage
     let isLatestAssistant: Bool
+    let markdownCache: MarkdownBlockMemoCache
 
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
@@ -36,38 +37,35 @@ struct ChatMessageRowView: View {
 
     @ViewBuilder
     private func userMessageBubble(palette: RivetPalette) -> some View {
-        HStack {
-            Spacer(minLength: 32)
-            VStack(alignment: .trailing, spacing: 6) {
-                if message.branchParentID != nil {
-                    Label("Branched Prompt", systemImage: "arrow.triangle.branch")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(palette.tertiaryText)
-                }
+        VStack(alignment: .trailing, spacing: 6) {
+            if message.branchParentID != nil {
+                Label("Branched Prompt", systemImage: "arrow.triangle.branch")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(palette.tertiaryText)
+            }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(message.text)
-                        .font(.body)
-                        .foregroundStyle(palette.primaryText)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(message.text)
+                    .font(.body)
+                    .foregroundStyle(palette.userBubbleForeground)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                    if !message.attachments.isEmpty {
-                        attachmentBadges(palette: palette)
-                    }
-                }
-                .padding(.horizontal, bubblePadding)
-                .padding(.vertical, bubblePadding * 0.85)
-                .background {
-                    RoundedRectangle(cornerRadius: RivetMetrics.cardCornerRadius, style: .continuous)
-                        .fill(palette.quietUserBubble)
-                }
-                .overlay {
-                    RoundedRectangle(cornerRadius: RivetMetrics.cardCornerRadius, style: .continuous)
-                        .strokeBorder(palette.hairline, lineWidth: contrast == .increased ? 1.25 : 0.75)
+                if !message.attachments.isEmpty {
+                    attachmentBadges(palette: palette)
                 }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(palette.userBubbleFill)
+            }
         }
+        .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in
+            min(width * 0.82, 480)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     @ViewBuilder
@@ -77,11 +75,11 @@ struct ChatMessageRowView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "paperclip")
                         .font(.caption2)
-                        .foregroundStyle(palette.secondaryText)
+                        .foregroundStyle(palette.userBubbleForeground.opacity(0.85))
                         .accessibilityHidden(true)
                     Text(verbatim: attachment.filename)
                         .font(.caption)
-                        .foregroundStyle(palette.secondaryText)
+                        .foregroundStyle(palette.userBubbleForeground.opacity(0.92))
                         .rivetTechnicalLTR()
                 }
             }
@@ -92,7 +90,11 @@ struct ChatMessageRowView: View {
 
     @ViewBuilder
     private func assistantMessageView(palette: RivetPalette) -> some View {
-        let blocks = StreamingMarkdownParser.parse(message.text)
+        let blocks = markdownCache.blocks(
+            for: message.id,
+            source: message.text,
+            revision: message.revision
+        )
 
         VStack(alignment: .leading, spacing: stackSpacing) {
             HStack(spacing: 6) {
@@ -163,8 +165,8 @@ struct ChatMessageRowView: View {
                 retryButton
             }
         }
-        .padding(10)
-        .rivetSurfaceCard(cornerRadius: RivetMetrics.innerCornerRadius)
+        .padding(12)
+        .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
     }
 
     @ViewBuilder
@@ -176,7 +178,7 @@ struct ChatMessageRowView: View {
 
     @ViewBuilder
     private var retryButton: some View {
-        Button("Retry from Failed Step") {
+        Button("Retry Step") {
             Task {
                 await appState.chatViewModel.retryFailedStep(
                     workspace: appState.workspaceStore,
@@ -185,7 +187,7 @@ struct ChatMessageRowView: View {
                 )
             }
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.glass)
         .controlSize(.small)
     }
 
@@ -195,12 +197,14 @@ struct ChatMessageRowView: View {
     private var messageContextMenu: some View {
         Button {
             UIPasteboard.general.string = message.text
+            appState.showToast("Copied Markdown", systemImage: "doc.on.doc")
         } label: {
             Label("Copy Markdown", systemImage: "doc.on.doc")
         }
 
         Button {
             UIPasteboard.general.string = StreamingMarkdownParser.plainText(from: message.text)
+            appState.showToast("Copied text", systemImage: "text.alignleft")
         } label: {
             Label("Copy Plain Text", systemImage: "text.alignleft")
         }
@@ -255,10 +259,6 @@ struct ChatMessageRowView: View {
         let summary = firstCard?.summary ?? String(plain.prefix(180))
         let coordinate = appState.workspaceStore.atlasResult?.keyEvidenceLinks.first
         appState.workspaceStore.pinFinding(title: title, summary: summary, coordinate: coordinate)
-        appState.alertItem = AppAlertItem(
-            title: "Finding Pinned",
-            message: "Saved '\(title)' to Project Results.",
-            nextAction: "View all pinned findings in the Results segment."
-        )
+        appState.showToast("Finding pinned", systemImage: "pin.fill")
     }
 }

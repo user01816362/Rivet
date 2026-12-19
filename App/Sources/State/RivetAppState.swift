@@ -17,6 +17,7 @@ import SwiftUI
 final class RivetAppState {
     private static let appearanceDefaultsKey = "rivet.appearanceMode"
     private static let aiEnabledDefaultsKey = "rivet.aiEnabled"
+    private static let onboardingDefaultsKey = "rivet.hasCompletedOnboarding"
 
     var appearanceMode: RivetAppearanceMode {
         didSet {
@@ -30,6 +31,12 @@ final class RivetAppState {
         }
     }
 
+    var hasCompletedOnboarding: Bool {
+        didSet {
+            UserDefaults.standard.set(hasCompletedOnboarding, forKey: Self.onboardingDefaultsKey)
+        }
+    }
+
     let workspaceStore: WorkspaceStore
     let chatViewModel: ChatViewModel
     let inspectorViewModel: InspectorViewModel
@@ -38,9 +45,12 @@ final class RivetAppState {
     var selectedSegment: WorkspaceSegment = .chat
     var presentedSheet: AppModalSheet?
     var alertItem: AppAlertItem?
+    var toastMessage: RivetToastMessage?
+    var isFileImporterPresented: Bool = false
     var isInitialized: Bool = false
 
     @ObservationIgnored private var isBootstrapping: Bool = false
+    @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
 
     init(
         workspaceStore: WorkspaceStore? = nil,
@@ -66,6 +76,8 @@ final class RivetAppState {
             self.aiEnabled = true
         }
 
+        self.hasCompletedOnboarding = UserDefaults.standard.bool(forKey: Self.onboardingDefaultsKey)
+
         let bridge = LiveRivetAppControlBridge(appState: self)
         self.chatViewModel.attachAppBridge(bridge)
         self.activityViewModel.configureMCPContextProvider { [weak self] in
@@ -73,6 +85,44 @@ final class RivetAppState {
                 self?.makeToolExecutionContext(taskID: "mcp-loopback-session")
             }
         }
+    }
+
+    // MARK: - Toast & Onboarding
+
+    /// Displays a floating Liquid Glass toast pill and automatically clears it after 2.4 seconds.
+    func showToast(
+        _ title: String,
+        systemImage: String = "checkmark.circle.fill",
+        isError: Bool = false
+    ) {
+        toastDismissTask?.cancel()
+        let message = RivetToastMessage(title: title, systemImage: systemImage, isError: isError)
+        toastMessage = message
+        let messageID = message.id
+        toastDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.4))
+            guard !Task.isCancelled else { return }
+            if self?.toastMessage?.id == messageID {
+                self?.toastMessage = nil
+            }
+        }
+    }
+
+    /// Dismisses any currently visible toast pill immediately.
+    func dismissToast() {
+        toastDismissTask?.cancel()
+        toastDismissTask = nil
+        toastMessage = nil
+    }
+
+    /// Marks first-launch onboarding as completed and persists the state.
+    func completeOnboarding() {
+        hasCompletedOnboarding = true
+    }
+
+    /// Resets onboarding completion so the walkthrough can be replayed from Settings.
+    func replayOnboarding() {
+        hasCompletedOnboarding = false
     }
 
     // MARK: - Live App Control Bridge & Execution Context

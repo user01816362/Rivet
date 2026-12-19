@@ -3,8 +3,7 @@ import RivetAnalysis
 import RivetDesignSystem
 import SwiftUI
 
-/// Expandable Mach-O binary & slice inspector displaying load commands, segments/sections,
-/// linked dylibs & rpaths, symbols, code signature entitlements, and an "Open in Hex Viewer" trigger.
+/// Expandable Mach-O binary & slice disclosure row embedded inside `MachOInspectorView`'s native `List`.
 struct MachOBinaryDisclosureCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -19,56 +18,51 @@ struct MachOBinaryDisclosureCard: View {
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
-        VStack(alignment: .leading, spacing: 0) {
-            DisclosureGroup(isExpanded: $isExpanded) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 8) {
-                        InspectorBadgePill(
-                            text: binary.isUniversalFat ? (binary.isFat64 ? "Universal FAT64" : "Universal FAT") : "Thin Mach-O",
-                            tint: palette.graphiteAccent
-                        )
-                        InspectorBadgePill(
-                            text: "\(binary.slices.count) Slice(s)",
-                            tint: palette.secondaryText
-                        )
-                        Spacer(minLength: 4)
-                        Button(action: onOpenHexViewer) {
-                            Label("Open in Hex Viewer", systemImage: "number.square")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-
-                    ForEach(Array(binary.slices.enumerated()), id: \.offset) { _, slice in
-                        MachOSliceDetailSection(
-                            binaryPath: binary.relativePath,
-                            artifactDigest: binary.artifactDigest,
-                            slice: slice,
-                            onInspectCoordinate: onInspectCoordinate
-                        )
-                    }
-                }
-                .padding(.top, 10)
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: binary.relativePath)
-                        .font(.footnote.monospaced().weight(.semibold))
-                        .foregroundStyle(palette.primaryText)
-                        .multilineTextAlignment(.leading)
-                        .rivetTechnicalLTR()
-                    Text(
-                        verbatim: "\(InspectorFormatting.formatBytes(binary.totalBytes, locale: locale)) · \(binary.slices.map(\.architecture).joined(separator: ", "))"
+        DisclosureGroup(isExpanded: $isExpanded) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    InspectorBadgePill(
+                        text: binary.isUniversalFat ? (binary.isFat64 ? "Universal FAT64" : "Universal FAT") : "Thin Mach-O",
+                        tint: palette.accent
                     )
-                    .font(.caption2)
-                    .foregroundStyle(palette.secondaryText)
-                    .rivetTechnicalLTR()
+                    InspectorBadgePill(
+                        text: "\(binary.slices.count) Slice(s)",
+                        tint: palette.secondaryText
+                    )
+                    Spacer(minLength: 4)
+                    Button(action: onOpenHexViewer) {
+                        Label("Hex Viewer", systemImage: "number.square")
+                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+                }
+
+                ForEach(Array(binary.slices.enumerated()), id: \.offset) { _, slice in
+                    MachOSliceDetailSection(
+                        binaryPath: binary.relativePath,
+                        artifactDigest: binary.artifactDigest,
+                        slice: slice,
+                        onInspectCoordinate: onInspectCoordinate
+                    )
                 }
             }
-            .tint(palette.graphiteAccent)
-            .padding(12)
+            .padding(.top, 8)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: binary.relativePath)
+                    .font(.footnote.monospaced().weight(.semibold))
+                    .foregroundStyle(palette.primaryText)
+                    .multilineTextAlignment(.leading)
+                    .rivetTechnicalLTR()
+                Text(
+                    verbatim: "\(InspectorFormatting.formatBytes(binary.totalBytes, locale: locale)) · \(binary.slices.map(\.architecture).joined(separator: ", "))"
+                )
+                .font(.caption2)
+                .foregroundStyle(palette.secondaryText)
+                .rivetTechnicalLTR()
+            }
         }
-        .rivetSurfaceCard(cornerRadius: RivetMetrics.cardCornerRadius)
+        .tint(palette.accent)
     }
 }
 
@@ -84,10 +78,10 @@ private struct MachOSliceDetailSection: View {
     let onInspectCoordinate: (InspectedCoordinateItem) -> Void
 
     @State private var showAllSymbols = false
-    @State private var showSections = true
-    @State private var showLibraries = true
+    @State private var showSections = false
+    @State private var showLibraries = false
     @State private var showSymbols = false
-    @State private var showEntitlements = true
+    @State private var showEntitlements = false
 
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
@@ -106,7 +100,7 @@ private struct MachOSliceDetailSection: View {
         .padding(10)
         .background {
             RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
-                .fill(palette.elevatedSurface.opacity(0.65))
+                .fill(palette.inputWell)
         }
     }
 
@@ -120,7 +114,7 @@ private struct MachOSliceDetailSection: View {
             Spacer(minLength: 4)
             if let enc = slice.encryptionInfo {
                 InspectorBadgePill(
-                    text: enc.isEncrypted ? "Encrypted (cryptid=\(enc.cryptID))" : "Unencrypted (cryptid=0)",
+                    text: enc.isEncrypted ? "Encrypted (cryptid=\(enc.cryptID))" : "Unencrypted",
                     tint: enc.isEncrypted ? palette.statusWarning : palette.statusVerified,
                     systemImage: enc.isEncrypted ? "lock.fill" : "lock.open"
                 )
@@ -208,7 +202,7 @@ private struct MachOSliceDetailSection: View {
             .padding(.top, 4)
         }
         .font(.caption.weight(.semibold))
-        .tint(palette.graphiteAccent)
+        .tint(palette.accent)
     }
 
     @ViewBuilder
@@ -239,7 +233,7 @@ private struct MachOSliceDetailSection: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .rivetTechnicalLTR()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.rivetTactile)
     }
 
     @ViewBuilder
@@ -276,7 +270,7 @@ private struct MachOSliceDetailSection: View {
             .padding(.top, 4)
         }
         .font(.caption.weight(.semibold))
-        .tint(palette.graphiteAccent)
+        .tint(palette.accent)
     }
 
     @ViewBuilder
@@ -304,14 +298,14 @@ private struct MachOSliceDetailSection: View {
                             showAllSymbols.toggle()
                         }
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(palette.graphiteAccent)
+                        .foregroundStyle(palette.accent)
                     }
                 }
             }
             .padding(.top, 4)
         }
         .font(.caption.weight(.semibold))
-        .tint(palette.graphiteAccent)
+        .tint(palette.accent)
     }
 
     @ViewBuilder
@@ -347,7 +341,7 @@ private struct MachOSliceDetailSection: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.rivetTactile)
     }
 
     @ViewBuilder
@@ -389,6 +383,6 @@ private struct MachOSliceDetailSection: View {
             .padding(.top, 4)
         }
         .font(.caption.weight(.semibold))
-        .tint(palette.graphiteAccent)
+        .tint(palette.accent)
     }
 }
