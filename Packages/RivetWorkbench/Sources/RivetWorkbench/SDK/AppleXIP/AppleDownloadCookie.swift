@@ -61,28 +61,26 @@ public final class InMemoryAppleSession: AppleSessionProvider, @unchecked Sendab
     }
 
     public var hasCookie: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let storedCookie else { return false }
-        return !storedCookie.isEmpty
+        lock.withLock {
+            guard let storedCookie else { return false }
+            return !storedCookie.isEmpty
+        }
     }
 
     public func store(_ cookie: AppleDownloadCookie) {
-        lock.lock()
-        self.storedCookie = cookie
-        lock.unlock()
+        lock.withLock {
+            self.storedCookie = cookie
+        }
     }
 
     public func clear() {
-        lock.lock()
-        self.storedCookie = nil
-        lock.unlock()
+        lock.withLock {
+            self.storedCookie = nil
+        }
     }
 
     public func downloadCookie() async throws -> AppleDownloadCookie {
-        lock.lock()
-        let cookie = storedCookie
-        lock.unlock()
+        let cookie = lock.withLock { storedCookie }
         guard let cookie, !cookie.isEmpty else {
             throw AppleXIPInstallError.sessionExpired
         }
