@@ -62,6 +62,8 @@ struct ChatControlsMenu: View {
 
                 agentModeSection(palette: palette)
 
+                agentActionsSection(isNetworkOptedOut: isNetworkOptedOut, palette: palette)
+
                 usageSection(palette: palette)
 
                 privacyAndSessionSection(
@@ -106,13 +108,16 @@ struct ChatControlsMenu: View {
         isNetworkOptedOut: Bool,
         palette: RivetPalette
     ) -> some View {
+        let chat = appState.chatViewModel
+        let activeProfile = chat.activeProfile
+
         Section {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
-                    Image(systemName: deployment.isLocal ? "iphone" : "cloud.fill")
+                    Image(systemName: activeProfile?.preset.symbolName ?? (deployment.isLocal ? "iphone" : "cloud.fill"))
                         .foregroundStyle(deployment.isLocal ? palette.statusVerified : palette.statusWarning)
                         .accessibilityHidden(true)
-                    Text(deployment.isLocal ? "Local On-Device Execution" : "Remote Provider Disclosure")
+                    Text(activeProfile?.displayName ?? (deployment.isLocal ? "Local On-Device Execution" : "Remote Provider Disclosure"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.primaryText)
                 }
@@ -131,29 +136,31 @@ struct ChatControlsMenu: View {
             }
             .padding(.vertical, 2)
 
-            ForEach(ProviderCatalog.referenceDeployments) { candidate in
-                let isSelected = candidate.id == deployment.id
-                let blockedByOptOut = isNetworkOptedOut && !candidate.isLocal
+            ForEach(chat.profiles) { profile in
+                let isSelected = profile.id == chat.routingConfig.activeProfileID
+                let isLoopback = URL(string: profile.baseURLString).map(EndpointURLValidator.isLoopback) ?? false
+                let isLocalProfile = (profile.preset == .appleOnDevice) || isLoopback
+                let blockedByOptOut = isNetworkOptedOut && !isLocalProfile
 
                 Button {
-                    appState.chatViewModel.selectDeployment(candidate)
+                    Task { await appState.chatViewModel.selectActiveProfile(id: profile.id) }
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: candidate.isLocal ? "cpu" : "sparkles")
+                        Image(systemName: profile.preset.symbolName)
                             .font(.subheadline)
                             .foregroundStyle(
                                 blockedByOptOut
                                     ? palette.tertiaryText
-                                    : (candidate.isLocal ? Color.green : Color.blue)
+                                    : ProvidersSettingsView.tintColor(for: profile.preset)
                             )
                             .frame(width: 22)
                             .accessibilityHidden(true)
 
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(ChatProviderDisplay.fullName(for: candidate.provider))
+                            Text(profile.displayName)
                                 .font(.subheadline.weight(isSelected ? .semibold : .regular))
                                 .foregroundStyle(blockedByOptOut ? palette.tertiaryText : palette.primaryText)
-                            Text(verbatim: candidate.exactModel)
+                            Text(verbatim: profile.selectedModelID)
                                 .font(.caption2)
                                 .foregroundStyle(palette.secondaryText)
                                 .rivetTechnicalLTR()
@@ -182,7 +189,7 @@ struct ChatControlsMenu: View {
                 appState.presentedSheet = .providerSetup
             } label: {
                 Label {
-                    Text("Configure Provider Credentials")
+                    Text("Manage Providers & Models")
                         .foregroundStyle(palette.primaryText)
                 } icon: {
                     Image(systemName: "key.fill")
@@ -190,7 +197,67 @@ struct ChatControlsMenu: View {
                 }
             }
         } header: {
-            Text("Model & Execution Location")
+            Text("Provider Profile & Model")
+        }
+    }
+
+    @ViewBuilder
+    private func agentActionsSection(
+        isNetworkOptedOut: Bool,
+        palette: RivetPalette
+    ) -> some View {
+        let chat = appState.chatViewModel
+        let hasAssistantTurn = chat.messages.contains { $0.role == .assistant }
+
+        Section("Agent Actions") {
+            Button {
+                guard let layout = appState.workspaceStore.activeLayout() else { return }
+                isSheetPresented = false
+                Task {
+                    await appState.chatViewModel.runFreshEyesReview(
+                        layout: layout,
+                        networkOptOut: isNetworkOptedOut
+                    )
+                }
+            } label: {
+                HStack {
+                    Label {
+                        Text("Fresh Eyes Review")
+                            .foregroundStyle(palette.primaryText)
+                    } icon: {
+                        Image(systemName: "eyes")
+                            .foregroundStyle(.purple)
+                    }
+                    Spacer(minLength: 4)
+                    if chat.isRunningFreshEyesReview {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+            }
+            .disabled(chat.isRunningFreshEyesReview || appState.workspaceStore.activeLayout() == nil)
+
+            if hasAssistantTurn {
+                Button {
+                    isSheetPresented = false
+                    Task {
+                        await appState.chatViewModel.regenerateLastAssistantTurn(
+                            workspace: appState.workspaceStore,
+                            activity: appState.activityViewModel,
+                            inspector: appState.inspectorViewModel,
+                            aiEnabled: appState.aiEnabled
+                        )
+                    }
+                } label: {
+                    Label {
+                        Text("Regenerate Last Response")
+                            .foregroundStyle(palette.primaryText)
+                    } icon: {
+                        Image(systemName: "arrow.trianglehead.2.counterclockwise")
+                            .foregroundStyle(.blue)
+                    }
+                }
+                .disabled(chat.isGenerating || chat.isJobRunning)
+            }
         }
     }
 

@@ -97,6 +97,8 @@ extension DeterministicToolExecutor {
             return ToolHandlerOutput(summary: receipt.summary, structuredJSON: try Self.encodeJSON(receipt), evidenceCoordinates: [])
         case "project.update_retention":
             return try await handleProjectUpdateRetention(arguments: arguments, context: context)
+        case "project.notes":
+            return try handleProjectNotes(arguments: arguments, context: context)
         default:
             throw RivetAgentError.unknownTool(name: tool.name)
         }

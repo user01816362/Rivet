@@ -214,6 +214,31 @@ extension TypedToolRegistry {
                 RivetToolParameter(name: "candidatePath", type: "string", description: "Optional workspace-relative candidate archive path (defaults to active candidate original).", isRequired: false)
             ],
             resultSchemaSummary: "{ taskID, sizeDelta, keyEvidenceCount, reportDirectoryPath, summaryMarkdown }"
+        ),
+        RivetToolDefinition(
+            name: "analysis.sqlite_query",
+            domain: "analysis",
+            summary: "Inspects workspace .sqlite/.sqlite3/.db files strictly read-only (SQLITE_OPEN_READONLY): lists tables, reads schema DDL, or executes validated read-only SELECT/PRAGMA/EXPLAIN queries with bounded rows, cell length, and BLOB hex previews.",
+            sideEffect: .readOnly,
+            parameters: [
+                RivetToolParameter(name: "relativePath", type: "string", description: "Workspace-relative path to a .sqlite, .sqlite3, or .db file.", isRequired: true),
+                RivetToolParameter(name: "action", type: "string", description: "Read-only inspection action.", isRequired: true, enumValues: ["tables", "schema", "query"]),
+                RivetToolParameter(name: "table", type: "string", description: "Optional table name filter when action == 'schema'.", isRequired: false),
+                RivetToolParameter(name: "sql", type: "string", description: "Single read-only SELECT/PRAGMA/EXPLAIN statement when action == 'query' (no semicolons or DDL/DML).", isRequired: false),
+                RivetToolParameter(name: "maxRows", type: "integer", description: "Maximum rows to return (1..200, default 50).", isRequired: false)
+            ],
+            resultSchemaSummary: "SQLite tables/schema list or SQLiteQueryResult JSON ({ columns, rows, rowCount, truncated, taintInspection })"
+        ),
+        RivetToolDefinition(
+            name: "docs.apple_lookup",
+            domain: "docs",
+            summary: "Fetches official Apple Developer DocC JSON documentation (developer.apple.com) and converts it into bounded <= 8 KB Markdown; strictly refused when project networkOptOut is enabled.",
+            sideEffect: .networkAccess,
+            parameters: [
+                RivetToolParameter(name: "path", type: "string", description: "Apple documentation symbol/topic path (e.g. 'swiftui/view' or 'foundation/urlsession').", isRequired: true),
+                RivetToolParameter(name: "maxBytes", type: "integer", description: "Maximum UTF-8 Markdown bytes returned (512..8192, default 8192).", isRequired: false)
+            ],
+            resultSchemaSummary: "AppleDocsLookupResult JSON ({ normalizedPath, sourceURL, title, markdown, byteCount, truncated, taintInspection })"
         )
     ]
 }

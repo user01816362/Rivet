@@ -184,6 +184,14 @@ struct LiveStreamingReplySection: View {
                 }
             }
 
+            if let retryNotice = chat.activeRetryNotice, !retryNotice.isEmpty {
+                retryStatusPill(retryNotice, palette: palette)
+            }
+
+            if let preview = chat.activeToolInputPreview {
+                toolInputPreviewCard(preview, palette: palette)
+            }
+
             if !chat.liveStreamingBlocks.isEmpty {
                 MarkdownDocumentView(
                     blocks: chat.liveStreamingBlocks,
@@ -205,6 +213,72 @@ struct LiveStreamingReplySection: View {
             Text(chat.isJobRunning ? "Running deterministic investigation…" : "Streaming response…")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(palette.primaryText)
+        }
+    }
+
+    @ViewBuilder
+    private func retryStatusPill(_ notice: String, palette: RivetPalette) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.clockwise")
+                .font(.caption2.weight(.semibold))
+                .accessibilityHidden(true)
+            Text(notice)
+                .font(.caption.weight(.medium))
+                .lineLimit(2)
+        }
+        .foregroundStyle(palette.statusWarning)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background {
+            RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
+                .fill(palette.statusWarning.opacity(colorScheme == .dark ? 0.18 : 0.12))
+        }
+    }
+
+    @ViewBuilder
+    private func toolInputPreviewCard(_ preview: ToolInputLivePreview, palette: RivetPalette) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "doc.badge.gearshape")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .accessibilityHidden(true)
+
+                Text(verbatim: preview.filePath ?? preview.toolName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.primaryText)
+                    .lineLimit(1)
+                    .rivetTechnicalLTR()
+
+                Spacer(minLength: 4)
+
+                Text("\(preview.lineCount) \(preview.lineCount == 1 ? "line" : "lines") · \(preview.byteCount) B")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(palette.secondaryText)
+            }
+
+            if !preview.tailLines.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(preview.tailLines.enumerated()), id: \.offset) { _, line in
+                        Text(verbatim: line.isEmpty ? " " : line)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(palette.secondaryText)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .rivetTechnicalLTR()
+                    }
+                }
+                .padding(8)
+                .background {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(palette.codeSurface)
+                }
+            }
+        }
+        .padding(10)
+        .background {
+            RoundedRectangle(cornerRadius: RivetMetrics.innerCornerRadius, style: .continuous)
+                .fill(palette.inputWell)
         }
     }
 

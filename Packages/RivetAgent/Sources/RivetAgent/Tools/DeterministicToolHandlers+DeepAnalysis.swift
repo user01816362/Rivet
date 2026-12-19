@@ -47,6 +47,8 @@ extension DeterministicToolExecutor {
             return try handleAnalysisCompareFirmwareManifests(arguments: arguments, context: context)
         case "analysis.run_atlas_investigation":
             return try await handleAnalysisRunAtlasInvestigation(arguments: arguments, context: context)
+        case "analysis.sqlite_query":
+            return try handleAnalysisSQLiteQuery(arguments: arguments, context: context)
         default:
             throw RivetAgentError.unknownTool(name: tool.name)
         }

@@ -173,7 +173,7 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Rivet uses the local network only when you explicitly enable an opt-in local MCP server or local model endpoint.</string>
+	<string>Rivet uses the local network only when you explicitly connect to a local AI model server (such as Ollama or LM Studio), local SSH/build host, or local MCP server.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Rivet uses the microphone only when you start voice dictation to compose editable prompts.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
@@ -191,6 +191,7 @@
 	<array>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).cleanup</string>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).indexing</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).agent</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

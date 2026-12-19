@@ -6,6 +6,149 @@ import RivetCore
 import RivetWorkbench
 
 extension ChatViewModel {
+    // MARK: - Fresh Eyes Independent Code & Patch Review
+
+    /// Collects redacted uncommitted `Source/` diffs and runs an isolated, zero-tool
+    /// `FreshEyesReviewService` pass using the active provider profile.
+    func runFreshEyesReview(
+        layout: ProjectWorkspaceLayout,
+        networkOptOut: Bool
+    ) async {
+        guard !isRunningFreshEyesReview else { return }
+        isRunningFreshEyesReview = true
+        lastError = nil
+        defer { isRunningFreshEyesReview = false }
+
+        func presentSummary(_ text: String, fileCount: Int) {
+            freshEyesResult = FreshEyesReviewResult(findings: [], summary: text, reviewedFileCount: fileCount)
+            isFreshEyesSheetPresented = true
+        }
+
+        let collected = await Task.detached(priority: .userInitiated) { () -> ([FileDiffSummary], String?) in
+            let diffs = FreshEyesReviewService.collectWorkspaceDiffs(workspace: layout)
+            let notesURL = layout.url(for: .notes).appendingPathComponent("agent-notes.md", isDirectory: false)
+            let notes = (try? Data(contentsOf: notesURL)).map { String(decoding: $0, as: UTF8.self) }
+            return (diffs, notes)
+        }.value
+
+        let diffs = collected.0
+        guard !diffs.isEmpty else {
+            presentSummary("No uncommitted diffs found in Source/ to review.", fileCount: 0)
+            return
+        }
+
+        let profile = activeProfile ?? ProviderProfileStore.defaultBuiltInProfiles()[0]
+        let deployment: ModelDeploymentRecord
+        do {
+            deployment = try profile.resolvedDeployment()
+        } catch {
+            presentSummary("Provider '\(profile.displayName)' is missing a valid endpoint URL: \(error.localizedDescription)", fileCount: diffs.count)
+            return
+        }
+
+        var apiKey: String?
+        var awsCreds: AWSSigV4Credentials?
+        if profile.preset != .appleOnDevice {
+            let isLoopback = deployment.endpointURL.map(EndpointURLValidator.isLoopback) ?? false
+            if networkOptOut && !isLoopback {
+                presentSummary("Project Network Opt-Out blocked remote Fresh Eyes review. Switch to Apple On-Device or a loopback provider.", fileCount: diffs.count)
+                return
+            }
+            if profile.authMode == .awsSigV4 {
+                awsCreds = await loadProfileAWSSigV4(for: profile, networkOptOut: networkOptOut)
+                if awsCreds == nil {
+                    presentSummary("AWS SigV4 credentials are required for '\(profile.displayName)' before running Fresh Eyes review.", fileCount: diffs.count)
+                    return
+                }
+            } else if profile.authMode != .none {
+                apiKey = await loadProfileAPIKey(for: profile, networkOptOut: networkOptOut)
+                if apiKey == nil || apiKey?.isEmpty == true {
+                    presentSummary("An API key is required for '\(profile.displayName)' before running Fresh Eyes review.", fileCount: diffs.count)
+                    return
+                }
+            }
+        }
+
+        let scope = TaskAuthorizationScope(
+            taskID: "fresh-eyes-\(UUID().uuidString.lowercased().prefix(8))",
+            projectID: layout.projectID,
+            mode: .inspect,
+            allowNetwork: !networkOptOut
+        )
+        let reviewContext = ToolExecutionContext(
+            workspace: layout,
+            taskID: scope.taskID,
+            scope: scope,
+            projectNetworkOptOut: networkOptOut,
+            installedSDKs: [],
+            hasLocalCompilerToolchain: false,
+            appBridge: appBridge
+        )
+        let reviewOrchestrator = makeTurnOrchestrator(profile: profile, awsCredentials: awsCreds, maxToolTurns: 1)
+        freshEyesResult = await FreshEyesReviewService().runReview(
+            diffs: diffs,
+            projectNotes: collected.1,
+            deployment: deployment,
+            apiKey: apiKey,
+            uploadConfirmed: true,
+            context: reviewContext,
+            orchestrator: reviewOrchestrator
+        )
+        isFreshEyesSheetPresented = true
+    }
+
+    /// Formats user-approved Fresh Eyes findings into a fix prompt and dispatches it (or populates composer).
+    func submitFreshEyesFix(
+        selectedFindings: [FreshEyesFinding],
+        workspace: WorkspaceStore? = nil,
+        activity: ActivityViewModel? = nil,
+        inspector: InspectorViewModel? = nil,
+        aiEnabled: Bool = true
+    ) async {
+        let prompt = FreshEyesReviewService.buildFixPrompt(selectedFindings: selectedFindings)
+        isFreshEyesSheetPresented = false
+        if let workspace, let activity, let inspector {
+            await executePrompt(prompt, workspace: workspace, activity: activity, inspector: inspector, aiEnabled: aiEnabled)
+        } else {
+            composerText = prompt
+            persistSession()
+        }
+    }
+
+    // MARK: - Turn Actions (Regenerate & Edit-and-Resend)
+
+    /// Re-runs the most recent user prompt after removing the trailing assistant/tool reply.
+    func regenerateLastAssistantTurn(
+        workspace: WorkspaceStore,
+        activity: ActivityViewModel,
+        inspector: InspectorViewModel,
+        aiEnabled: Bool
+    ) async {
+        guard !isGenerating && !isJobRunning else { return }
+        guard let lastUserIndex = messages.lastIndex(where: { $0.role == .user }) else { return }
+        let promptText = messages[lastUserIndex].text
+        messages = Array(messages[..<lastUserIndex])
+        scrollAnchorMessageID = messages.last?.id
+        recomputeContextBudget()
+        persistSession()
+        await executePrompt(promptText, workspace: workspace, activity: activity, inspector: inspector, aiEnabled: aiEnabled)
+    }
+
+    /// Branches from `messageID` with updated `newText` and immediately dispatches the turn.
+    func editAndResend(
+        messageID: String,
+        newText: String,
+        workspace: WorkspaceStore,
+        activity: ActivityViewModel,
+        inspector: InspectorViewModel,
+        aiEnabled: Bool
+    ) async {
+        let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        editAndBranch(from: messageID, newText: trimmed)
+        await sendPrompt(workspace: workspace, activity: activity, inspector: inspector, aiEnabled: aiEnabled)
+    }
+
     // MARK: - End-to-End Atlas Acceptance Workflow & Offline Deterministic Commands
 
     func runAtlasAcceptanceScenario(
@@ -246,11 +389,7 @@ extension ChatViewModel {
         }
     }
 
-    func handleSearchIntent(
-        prompt: String,
-        workspace: WorkspaceStore,
-        inspector: InspectorViewModel
-    ) async {
+    func handleSearchIntent(prompt: String, workspace: WorkspaceStore, inspector: InspectorViewModel) async {
         let digest = workspace.activeProject?.activeCandidateDigest
             ?? workspace.activeProject?.activeBaselineDigest
             ?? workspace.originals.last?.digest
@@ -268,8 +407,8 @@ extension ChatViewModel {
             await streamAndCommitReply(markdown: "No indexed evidence matched `\(cleaned)` in artifact `\(digest.prefix(12))`.", cards: [])
             return
         }
-        let topLines = inspector.evidenceSearchResults.prefix(8).map { record in
-            "- **\(record.title)** (`\(record.scope.rawValue)`) — `\(record.coordinate.relativePath)`"
+        let topLines = inspector.evidenceSearchResults.prefix(8).map {
+            "- **\($0.title)** (`\($0.scope.rawValue)`) — `\($0.coordinate.relativePath)`"
         }.joined(separator: "\n")
         let fallbackNote = inspector.evidenceUsedFallback ? " (streaming JSONL fallback)" : " (SQLite FTS5)"
         await streamAndCommitReply(markdown: "Found **\(inspector.evidenceTotalMatches)** match(es)\(fallbackNote) for `\(cleaned)`:\n\n\(topLines)", cards: [])
@@ -297,7 +436,5 @@ extension ChatViewModel {
         )
     }
 
-    func signedBytes(_ delta: Int64) -> String {
-        delta >= 0 ? "+\(delta) B" : "\(delta) B"
-    }
+    func signedBytes(_ delta: Int64) -> String { delta >= 0 ? "+\(delta) B" : "\(delta) B" }
 }

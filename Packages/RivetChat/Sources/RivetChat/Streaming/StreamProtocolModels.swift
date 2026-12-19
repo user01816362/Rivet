@@ -16,6 +16,7 @@ public enum StreamProtocolEvent: Codable, Hashable, Sendable {
         evidenceID: String?
     )
     case usage(messageID: String, inputTokens: Int, outputTokens: Int, isEstimated: Bool)
+    case retryStatus(attempt: Int, delaySeconds: Double, reason: String)
     case completed(messageID: String, finishReason: String?)
     case failed(messageID: String, code: String, message: String, isQuotaError: Bool)
     case disconnected(messageID: String?, reason: String)
@@ -98,11 +99,38 @@ public struct StreamTurnUsage: Codable, Hashable, Sendable {
     public let inputTokens: Int
     public let outputTokens: Int
     public let isEstimated: Bool
+    public let cacheReadTokens: Int
+    public let cacheWriteTokens: Int
 
-    public init(inputTokens: Int, outputTokens: Int, isEstimated: Bool) {
+    public init(
+        inputTokens: Int,
+        outputTokens: Int,
+        isEstimated: Bool,
+        cacheReadTokens: Int = 0,
+        cacheWriteTokens: Int = 0
+    ) {
         self.inputTokens = inputTokens
         self.outputTokens = outputTokens
         self.isEstimated = isEstimated
+        self.cacheReadTokens = max(0, cacheReadTokens)
+        self.cacheWriteTokens = max(0, cacheWriteTokens)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case inputTokens
+        case outputTokens
+        case isEstimated
+        case cacheReadTokens
+        case cacheWriteTokens
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.inputTokens = try container.decode(Int.self, forKey: .inputTokens)
+        self.outputTokens = try container.decode(Int.self, forKey: .outputTokens)
+        self.isEstimated = try container.decode(Bool.self, forKey: .isEstimated)
+        self.cacheReadTokens = max(0, try container.decodeIfPresent(Int.self, forKey: .cacheReadTokens) ?? 0)
+        self.cacheWriteTokens = max(0, try container.decodeIfPresent(Int.self, forKey: .cacheWriteTokens) ?? 0)
     }
 }
 

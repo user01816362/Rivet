@@ -14,6 +14,8 @@ public struct StreamEventReconciler: Codable, Hashable, Sendable {
     public private(set) var usage: StreamTurnUsage?
     public private(set) var opaqueContinuationItems: [OpaqueProviderContinuationItem]
     public private(set) var ignoredLateEventCount: Int
+    public private(set) var lastRetryAttempt: Int
+    public private(set) var lastRetryReason: String?
 
     private var textByContentIndex: [Int: String]
     private var reasoningSummaryByContentIndex: [Int: String]
@@ -31,6 +33,8 @@ public struct StreamEventReconciler: Codable, Hashable, Sendable {
         self.usage = nil
         self.opaqueContinuationItems = []
         self.ignoredLateEventCount = 0
+        self.lastRetryAttempt = 0
+        self.lastRetryReason = nil
         self.textByContentIndex = [:]
         self.reasoningSummaryByContentIndex = [:]
         self.toolCallOrder = []
@@ -167,6 +171,11 @@ public struct StreamEventReconciler: Codable, Hashable, Sendable {
             )
             return .applied
 
+        case .retryStatus(let attempt, _, let reason):
+            lastRetryAttempt = max(0, attempt)
+            lastRetryReason = reason
+            return .applied
+
         case .completed(_, let finishReason):
             state = .completed(finishReason: finishReason)
             return .applied
@@ -213,6 +222,8 @@ public struct StreamEventReconciler: Codable, Hashable, Sendable {
             return id
         case .disconnected(let id, _):
             return id
+        case .retryStatus:
+            return nil
         }
     }
 

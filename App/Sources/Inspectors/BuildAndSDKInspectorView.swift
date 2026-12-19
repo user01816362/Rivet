@@ -21,7 +21,39 @@ struct BuildAndSDKInspectorView: View {
     }
 
     private var inspector: InspectorViewModel { appState.inspectorViewModel }
+    private var sdkVM: SDKInspectorViewModel { appState.sdkViewModel }
     private var store: WorkspaceStore { appState.workspaceStore }
+
+    private var iosDeviceSDKs: [InstalledSDKRecord] {
+        sdkVM.installedSDKs.filter { sdk in
+            let combined = "\(sdk.platform) \(sdk.canonicalName) \(sdk.targetTriple)".lowercased()
+            return !combined.contains("linux") && !combined.contains("simulator")
+        }
+    }
+
+    private var activeIOSSDK: InstalledSDKRecord? {
+        iosDeviceSDKs.first(where: \.isActive) ?? iosDeviceSDKs.first
+    }
+
+    private var availableDeploymentTargets: [String] {
+        var targets: [String]
+        if let sdk = activeIOSSDK {
+            targets = sdk.validDeploymentTargets
+            if targets.isEmpty {
+                targets = sdk.minimumOS == sdk.version ? [sdk.version] : [sdk.minimumOS, sdk.version]
+            } else if !targets.contains(sdk.version) {
+                targets.append(sdk.version)
+            }
+        } else {
+            targets = ["27.3", "27.2", "27.0", "26.0"]
+        }
+        let current = inspector.buildSpec.minimumOS
+        if !current.isEmpty, !current.lowercased().contains("linux"), !targets.contains(current) {
+            targets.append(current)
+        }
+        var seen = Set<String>()
+        return targets.filter { seen.insert($0).inserted }
+    }
 
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
@@ -41,8 +73,14 @@ struct BuildAndSDKInspectorView: View {
             mathLibraryProofSection(palette: palette)
 
             BuildSDKManagerCard(
-                installedSDKs: inspector.installedSDKs,
-                onRefresh: { Task { await inspector.refreshInstalledSDKs() } },
+                appState: appState,
+                installedSDKs: sdkVM.installedSDKs,
+                onRefresh: {
+                    Task {
+                        await sdkVM.refreshInstalledSDKs()
+                        syncSDKsWithInspector(runPreflight: true)
+                    }
+                },
                 onRequestRollback: { sdk in sdkToRollback = sdk }
             )
         }
@@ -61,17 +99,23 @@ struct BuildAndSDKInspectorView: View {
             }
         }
         .task {
-            await inspector.refreshInstalledSDKs()
-            if inspector.lastBuildResult == nil {
-                await inspector.runBuildPreflight()
-            }
+            await sdkVM.refreshInstalledSDKs()
+            syncSDKsWithInspector(runPreflight: inspector.lastBuildResult == nil)
+        }
+        .onChange(of: sdkVM.installedSDKs) { _, _ in
+            syncSDKsWithInspector(runPreflight: true)
         }
         .confirmationDialog(
             "Rollback Installed SDK?",
             item: $sdkToRollback
         ) { sdk in
             Button("Rollback \(sdk.name)", role: .destructive) {
-                Task { await inspector.rollbackSDK(id: sdk.id) }
+                Task {
+                    if let restored = await sdkVM.rollbackSDK(id: sdk.id) {
+                        syncSDKsWithInspector(runPreflight: true)
+                        appState.showToast("Rolled back \(restored.name)")
+                    }
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: { sdk in
@@ -112,11 +156,46 @@ struct BuildAndSDKInspectorView: View {
                 .foregroundStyle(palette.statusWarning)
             }
 
+            if spec.targetKind == .linuxCLI {
+                InspectorKeyValueRow(label: "SDK", value: spec.sdkName, isTechnicalLTR: true)
+                InspectorKeyValueRow(label: "Minimum OS", value: spec.minimumOS, isTechnicalLTR: true)
+            } else {
+                if iosDeviceSDKs.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(
+                            "No matching iOS device SDK is installed. Download an official iOS 27 SDK or import one from your Mac.",
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(palette.statusWarning)
+
+                        NavigationLink {
+                            SDKManagerView(appState: appState)
+                        } label: {
+                            Label("Install or Import iOS 27 SDK", systemImage: "arrow.down.circle.fill")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                    }
+                    .padding(.vertical, 2)
+                } else {
+                    Picker("Active SDK", selection: activeSDKIDBinding) {
+                        ForEach(iosDeviceSDKs) { sdk in
+                            Text("\(SDKDisplayFormatting.rowTitle(for: sdk)) (\(sdk.canonicalName))")
+                                .tag(sdk.id)
+                        }
+                    }
+                }
+
+                Picker("Deployment Target", selection: deploymentTargetBinding) {
+                    ForEach(availableDeploymentTargets, id: \.self) { target in
+                        Text("iOS \(target)").tag(target)
+                    }
+                }
+            }
+
             InspectorKeyValueRow(label: "Languages", value: spec.languages.joined(separator: ", "))
-            InspectorKeyValueRow(label: "SDK", value: spec.sdkName, isTechnicalLTR: true)
             InspectorKeyValueRow(label: "Architecture", value: spec.architecture, isTechnicalLTR: true)
             InspectorKeyValueRow(label: "Target Triple", value: spec.targetTriple, isTechnicalLTR: true)
-            InspectorKeyValueRow(label: "Minimum OS", value: spec.minimumOS, isTechnicalLTR: true)
             InspectorKeyValueRow(label: "Signing State", value: spec.signingState)
             InspectorKeyValueRow(
                 label: "Dependency Lock",
@@ -131,15 +210,10 @@ struct BuildAndSDKInspectorView: View {
                     await inspector.runBuildPreflight()
                     appState.showToast("Preflight check complete")
                 }
-            } label: {
-                Label("Run Honest Preflight Check", systemImage: "play.circle")
-                    .frame(maxWidth: .infinity)
-            }
+            } label: { Label("Run Honest Preflight Check", systemImage: "play.circle").frame(maxWidth: .infinity) }
             .buttonStyle(.glassProminent)
             .tint(palette.accent)
-        } header: {
-            Text("Pre-Build Configuration")
-        } footer: {
+        } header: { Text("Pre-Build Configuration") } footer: {
             Text("Reviewed before any compile, link, package, or sign action.")
         }
     }
@@ -177,30 +251,21 @@ struct BuildAndSDKInspectorView: View {
                     appState.showToast("Generated RivetMath proof")
                 }
             } label: {
-                Label(
-                    inspector.mathFixtureGenerated ? "Regenerate RivetMath Proof" : "Generate RivetMath Proof",
-                    systemImage: "function"
-                )
-                .frame(maxWidth: .infinity)
+                Label(inspector.mathFixtureGenerated ? "Regenerate RivetMath Proof" : "Generate RivetMath Proof", systemImage: "function")
+                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(.glassProminent)
             .tint(palette.accent)
 
             if inspector.mathFixtureGenerated {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) {
-                        mathInspectionButtons()
-                    }
-                    VStack(spacing: 8) {
-                        mathInspectionButtons()
-                    }
+                    HStack(spacing: 10) { mathInspectionButtons() }
+                    VStack(spacing: 8) { mathInspectionButtons() }
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
-        } header: {
-            Text("Math Library Proof")
-        } footer: {
+        } header: { Text("Math Library Proof") } footer: {
             Text("Generates the owned RivetMath dynamic library (MH_DYLIB, arm64) embedding 'RIVET_MATH_VER=1.0.0' in __DATA,__const plus its Swift Package and harness source.")
         }
     }
@@ -210,42 +275,60 @@ struct BuildAndSDKInspectorView: View {
         Button {
             appState.openInspector(.hexPatch(relativePath: "Builds/MathProof/Builds/libRivetMath.dylib"))
         } label: {
-            Label("Hex & Patch Dylib", systemImage: "number.square")
-                .frame(maxWidth: .infinity)
+            Label("Hex & Patch Dylib", systemImage: "number.square").frame(maxWidth: .infinity)
         }
         .buttonStyle(.glass)
 
         Button {
             Task { await inspectMathDylibInMachO() }
         } label: {
-            Label(isImportingMathDylib ? "Indexing…" : "Mach-O Inspect", systemImage: "cpu")
-                .frame(maxWidth: .infinity)
+            Label(isImportingMathDylib ? "Indexing…" : "Mach-O Inspect", systemImage: "cpu").frame(maxWidth: .infinity)
         }
         .buttonStyle(.glass)
         .disabled(isImportingMathDylib)
     }
 
-    // MARK: - Bindings & Helpers
+    // MARK: - Bindings & SDK Sync Helpers
+
+    private var activeSDKIDBinding: Binding<String> {
+        Binding(
+            get: { activeIOSSDK?.id ?? "" },
+            set: { newID in
+                guard let selected = iosDeviceSDKs.first(where: { $0.id == newID }) else { return }
+                applySelectedIOSSDK(selected)
+                Task {
+                    _ = await sdkVM.setActiveSDK(id: selected.id)
+                    syncSDKsWithInspector(runPreflight: true)
+                }
+            }
+        )
+    }
+
+    private var deploymentTargetBinding: Binding<String> {
+        Binding(
+            get: { inspector.buildSpec.minimumOS },
+            set: { newTarget in
+                updateBuildSpec(targetTriple: "arm64-apple-ios\(newTarget)", minimumOS: newTarget)
+            }
+        )
+    }
 
     private var targetKindBinding: Binding<BuildTargetKind> {
         Binding(
             get: { inspector.buildSpec.targetKind },
             set: { newKind in
-                let old = inspector.buildSpec
                 let isLinux = newKind == .linuxCLI
-                inspector.buildSpec = BuildConfigurationSpec(
+                let sdkName = isLinux ? "linux-arm64-sysroot" : (activeIOSSDK?.canonicalName ?? "iphoneos27.0")
+                let minOS = isLinux ? "Linux 6.1" : (activeIOSSDK?.version ?? "27.0")
+                updateBuildSpec(
                     targetKind: newKind,
-                    languages: old.languages,
-                    sdkName: isLinux ? "linux-arm64-sysroot" : "iPhoneOS27.0",
+                    sdkName: sdkName,
                     architecture: "arm64",
-                    targetTriple: isLinux ? "aarch64-unknown-linux-gnu" : "arm64-apple-ios27.0",
-                    minimumOS: isLinux ? "Linux 6.1" : "27.0",
-                    configuration: old.configuration,
+                    targetTriple: isLinux ? "aarch64-unknown-linux-gnu" : "arm64-apple-ios\(minOS)",
+                    minimumOS: minOS,
                     signingState: isLinux ? "Not required (Linux ELF)" : "Unsigned (explicit Files handoff to Vela)",
-                    executionLocation: isLinux ? .linuxGuest : old.executionLocation,
-                    dependencyLockSummary: old.dependencyLockSummary
+                    executionLocation: isLinux ? .linuxGuest : inspector.buildSpec.executionLocation
                 )
-                Task { await inspector.runBuildPreflight() }
             }
         )
     }
@@ -253,44 +336,70 @@ struct BuildAndSDKInspectorView: View {
     private var configurationBinding: Binding<BuildConfigurationMode> {
         Binding(
             get: { inspector.buildSpec.configuration },
-            set: { newConfig in
-                let old = inspector.buildSpec
-                inspector.buildSpec = BuildConfigurationSpec(
-                    targetKind: old.targetKind,
-                    languages: old.languages,
-                    sdkName: old.sdkName,
-                    architecture: old.architecture,
-                    targetTriple: old.targetTriple,
-                    minimumOS: old.minimumOS,
-                    configuration: newConfig,
-                    signingState: old.signingState,
-                    executionLocation: old.executionLocation,
-                    dependencyLockSummary: old.dependencyLockSummary
-                )
-                Task { await inspector.runBuildPreflight() }
-            }
+            set: { updateBuildSpec(configuration: $0) }
         )
     }
 
     private var executionLocationBinding: Binding<BuildExecutionLocation> {
         Binding(
             get: { inspector.buildSpec.executionLocation },
-            set: { newLoc in
-                let old = inspector.buildSpec
-                inspector.buildSpec = BuildConfigurationSpec(
-                    targetKind: old.targetKind,
-                    languages: old.languages,
-                    sdkName: old.sdkName,
-                    architecture: old.architecture,
-                    targetTriple: old.targetTriple,
-                    minimumOS: old.minimumOS,
-                    configuration: old.configuration,
-                    signingState: old.signingState,
-                    executionLocation: newLoc,
-                    dependencyLockSummary: old.dependencyLockSummary
-                )
-                Task { await inspector.runBuildPreflight() }
+            set: { updateBuildSpec(executionLocation: $0) }
+        )
+    }
+
+    private func updateBuildSpec(
+        targetKind: BuildTargetKind? = nil,
+        sdkName: String? = nil,
+        architecture: String? = nil,
+        targetTriple: String? = nil,
+        minimumOS: String? = nil,
+        configuration: BuildConfigurationMode? = nil,
+        signingState: String? = nil,
+        executionLocation: BuildExecutionLocation? = nil,
+        runPreflight: Bool = true
+    ) {
+        let old = inspector.buildSpec
+        inspector.buildSpec = BuildConfigurationSpec(
+            targetKind: targetKind ?? old.targetKind,
+            languages: old.languages,
+            sdkName: sdkName ?? old.sdkName,
+            architecture: architecture ?? old.architecture,
+            targetTriple: targetTriple ?? old.targetTriple,
+            minimumOS: minimumOS ?? old.minimumOS,
+            configuration: configuration ?? old.configuration,
+            signingState: signingState ?? old.signingState,
+            executionLocation: executionLocation ?? old.executionLocation,
+            dependencyLockSummary: old.dependencyLockSummary
+        )
+        if runPreflight {
+            Task { await inspector.runBuildPreflight() }
+        }
+    }
+
+    private func syncSDKsWithInspector(runPreflight: Bool) {
+        inspector.installedSDKs = sdkVM.installedSDKs
+        if inspector.buildSpec.targetKind != .linuxCLI, let active = activeIOSSDK {
+            let matchesCurrent = active.canonicalName.caseInsensitiveCompare(inspector.buildSpec.sdkName) == .orderedSame
+                || active.name.caseInsensitiveCompare(inspector.buildSpec.sdkName) == .orderedSame
+            if !matchesCurrent {
+                applySelectedIOSSDK(active)
             }
+        }
+        if runPreflight {
+            Task { await inspector.runBuildPreflight() }
+        }
+    }
+
+    private func applySelectedIOSSDK(_ sdk: InstalledSDKRecord) {
+        let validTargets = sdk.validDeploymentTargets
+        let chosenMinOS = validTargets.contains(inspector.buildSpec.minimumOS)
+            ? inspector.buildSpec.minimumOS
+            : (validTargets.last ?? sdk.version)
+        updateBuildSpec(
+            sdkName: sdk.canonicalName,
+            targetTriple: "arm64-apple-ios\(chosenMinOS)",
+            minimumOS: chosenMinOS,
+            runPreflight: false
         )
     }
 
@@ -319,19 +428,19 @@ struct BuildAndSDKInspectorView: View {
 
     private func targetKindLabel(_ kind: BuildTargetKind) -> String {
         switch kind {
-        case .swiftUIApp: return "SwiftUI App"
-        case .staticLibrary: return "Static Library"
-        case .dynamicLibrary: return "Dynamic Library"
-        case .framework: return "Framework"
-        case .linuxCLI: return "Linux CLI"
+        case .swiftUIApp: "SwiftUI App"
+        case .staticLibrary: "Static Library"
+        case .dynamicLibrary: "Dynamic Library"
+        case .framework: "Framework"
+        case .linuxCLI: "Linux CLI"
         }
     }
 
     private func executionLabel(_ location: BuildExecutionLocation) -> String {
         switch location {
-        case .localNative: return "Local Native"
-        case .linuxGuest: return "Linux Guest"
-        case .remoteRunner: return "Remote Runner"
+        case .localNative: "Local Native"
+        case .linuxGuest: "Linux Guest"
+        case .remoteRunner: "Remote Runner"
         }
     }
 }

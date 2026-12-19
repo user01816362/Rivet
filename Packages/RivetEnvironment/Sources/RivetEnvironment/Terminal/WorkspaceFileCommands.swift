@@ -11,6 +11,7 @@ enum WorkspaceFileCommands {
     ) -> WorkspaceStageOutcome {
         var showHidden = false
         var longFormat = false
+        var recursive = false
         var paths: [String] = []
 
         for arg in arguments {
@@ -18,6 +19,7 @@ enum WorkspaceFileCommands {
                 for flag in arg.dropFirst() {
                     if flag == "a" { showHidden = true }
                     if flag == "l" { longFormat = true }
+                    if flag == "R" { recursive = true }
                 }
             } else {
                 paths.append(arg)
@@ -36,34 +38,91 @@ enum WorkspaceFileCommands {
                 return WorkspaceStageOutcome(exitCode: 0, stdout: resolved.hostURL.lastPathComponent + "\n")
             }
 
-            let rawEntries = try fm.contentsOfDirectory(atPath: resolved.hostURL.path).sorted()
-            let filtered = rawEntries.filter { showHidden || !$0.hasPrefix(".") }
-            var outputLines: [String] = []
-            for name in filtered {
-                if longFormat {
-                    let childURL = resolved.hostURL.appendingPathComponent(name)
-                    var st = stat()
-                    let rc = childURL.path.withCString { Darwin.lstat($0, &st) }
-                    if rc == 0 {
-                        let typeChar: String
-                        switch st.st_mode & S_IFMT {
-                        case S_IFDIR: typeChar = "d"
-                        case S_IFLNK: typeChar = "l"
-                        default: typeChar = "-"
-                        }
-                        let modeOctal = String(st.st_mode & 0o777, radix: 8)
-                        outputLines.append("\(typeChar)\(modeOctal) \(st.st_size) \(name)")
-                    } else {
-                        outputLines.append("? 0 \(name)")
-                    }
-                } else {
-                    outputLines.append(name)
-                }
+            if recursive {
+                var sections: [String] = []
+                collectLSRecursive(
+                    hostURL: resolved.hostURL,
+                    virtualPath: resolved.virtualPath,
+                    showHidden: showHidden,
+                    longFormat: longFormat,
+                    sections: &sections
+                )
+                return WorkspaceStageOutcome(exitCode: 0, stdout: sections.joined(separator: "\n"))
             }
+
+            let outputLines = listDirectoryEntries(
+                at: resolved.hostURL,
+                showHidden: showHidden,
+                longFormat: longFormat
+            )
             let text = outputLines.isEmpty ? "" : outputLines.joined(separator: "\n") + "\n"
             return WorkspaceStageOutcome(exitCode: 0, stdout: text)
         } catch {
             return WorkspaceStageOutcome(exitCode: 1, stderr: "ls: \(error.localizedDescription)")
+        }
+    }
+
+    private static func listDirectoryEntries(
+        at directoryURL: URL,
+        showHidden: Bool,
+        longFormat: Bool
+    ) -> [String] {
+        let rawEntries = (try? FileManager.default.contentsOfDirectory(atPath: directoryURL.path).sorted()) ?? []
+        let filtered = rawEntries.filter { showHidden || !$0.hasPrefix(".") }
+        var outputLines: [String] = []
+        for name in filtered {
+            if longFormat {
+                let childURL = directoryURL.appendingPathComponent(name)
+                var st = stat()
+                let rc = childURL.path.withCString { Darwin.lstat($0, &st) }
+                if rc == 0 {
+                    let typeChar: String
+                    switch st.st_mode & S_IFMT {
+                    case S_IFDIR: typeChar = "d"
+                    case S_IFLNK: typeChar = "l"
+                    default: typeChar = "-"
+                    }
+                    let modeOctal = String(st.st_mode & 0o777, radix: 8)
+                    outputLines.append("\(typeChar)\(modeOctal) \(st.st_size) \(name)")
+                } else {
+                    outputLines.append("? 0 \(name)")
+                }
+            } else {
+                outputLines.append(name)
+            }
+        }
+        return outputLines
+    }
+
+    private static func collectLSRecursive(
+        hostURL: URL,
+        virtualPath: String,
+        showHidden: Bool,
+        longFormat: Bool,
+        sections: inout [String]
+    ) {
+        let lines = listDirectoryEntries(at: hostURL, showHidden: showHidden, longFormat: longFormat)
+        var section = "\(virtualPath):\n"
+        if !lines.isEmpty {
+            section += lines.joined(separator: "\n") + "\n"
+        }
+        sections.append(section)
+
+        let rawEntries = (try? FileManager.default.contentsOfDirectory(atPath: hostURL.path).sorted()) ?? []
+        for name in rawEntries where showHidden || !name.hasPrefix(".") {
+            let childURL = hostURL.appendingPathComponent(name)
+            var st = stat()
+            guard childURL.path.withCString({ Darwin.lstat($0, &st) }) == 0 else { continue }
+            if (st.st_mode & S_IFMT) == S_IFDIR {
+                let childVirtual = virtualPath == "/" ? "/\(name)" : "\(virtualPath)/\(name)"
+                collectLSRecursive(
+                    hostURL: childURL,
+                    virtualPath: childVirtual,
+                    showHidden: showHidden,
+                    longFormat: longFormat,
+                    sections: &sections
+                )
+            }
         }
     }
 

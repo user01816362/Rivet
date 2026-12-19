@@ -35,8 +35,49 @@ struct ProjectChatView: View {
             .background { palette.canvas.ignoresSafeArea() }
             .searchable(text: $bindableChat.threadSearchQuery, prompt: "Search conversation")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if let active = appState.chatViewModel.activeProfile {
+                        Button {
+                            appState.presentedSheet = .providerSetup
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: active.preset.symbolName)
+                                    .font(.caption.weight(.semibold))
+                                Text(active.displayName)
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .accessibilityLabel("Active provider \(active.displayName), model \(active.selectedModelID)")
+                    }
+
                     ChatControlsMenu(appState: appState)
+                }
+            }
+            .sheet(item: $bindableChat.pendingClarificationRequest) { request in
+                AgentClarificationSheet(
+                    request: request,
+                    onSubmit: { response in
+                        appState.chatViewModel.submitClarificationResponse(response)
+                    },
+                    onCancel: {
+                        appState.chatViewModel.cancelClarificationRequest()
+                    }
+                )
+            }
+            .sheet(isPresented: $bindableChat.isFreshEyesSheetPresented) {
+                if let result = appState.chatViewModel.freshEyesResult {
+                    FreshEyesReviewSheet(result: result) { selected in
+                        Task {
+                            await appState.chatViewModel.submitFreshEyesFix(
+                                selectedFindings: selected,
+                                workspace: appState.workspaceStore,
+                                activity: appState.activityViewModel,
+                                inspector: appState.inspectorViewModel,
+                                aiEnabled: appState.aiEnabled
+                            )
+                        }
+                    }
                 }
             }
             .onChange(of: appState.workspaceStore.activeProject?.id) { _, _ in
@@ -58,6 +99,10 @@ struct ProjectChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: messageSpacing) {
+                    if let active = chat.activeProfile {
+                        activeProviderHeaderBar(profile: active, palette: palette)
+                    }
+
                     if visibleMessages.isEmpty && !chat.isGenerating && !chat.isJobRunning {
                         ChatStarterPromptsView(appState: appState) { prompt in
                             runStarterPrompt(prompt)
@@ -193,6 +238,49 @@ struct ProjectChatView: View {
     }
 
     // MARK: - Helpers
+
+    @ViewBuilder
+    private func activeProviderHeaderBar(profile: ProviderProfile, palette: RivetPalette) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                appState.presentedSheet = .providerSetup
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: profile.preset.symbolName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(ProvidersSettingsView.tintColor(for: profile.preset))
+                        .accessibilityHidden(true)
+                    Text(profile.displayName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.primaryText)
+                        .lineLimit(1)
+                    Text("·")
+                        .font(.caption)
+                        .foregroundStyle(palette.tertiaryText)
+                    Text(verbatim: profile.selectedModelID)
+                        .font(.caption)
+                        .foregroundStyle(palette.secondaryText)
+                        .lineLimit(1)
+                        .rivetTechnicalLTR()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+            }
+            .buttonStyle(.glass)
+            .controlSize(.small)
+
+            Spacer(minLength: 0)
+
+            if appState.chatViewModel.isRunningFreshEyesReview {
+                HStack(spacing: 5) {
+                    ProgressView().controlSize(.mini)
+                    Text("Reviewing…")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(palette.secondaryText)
+                }
+            }
+        }
+    }
 
     private var filteredMessages: [ChatMessage] {
         let displayable = appState.chatViewModel.messages.filter { message in

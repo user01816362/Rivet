@@ -6,10 +6,11 @@ import RivetChat
 import RivetCore
 import RivetWorkbench
 
-/// Manages per-project conversation state, live `AgentTurnOrchestrator` execution across
-/// offline deterministic routing, Apple on-device Foundation Models, and cloud/local BYOK SSE,
-/// off-main Store 3 context budgeting, debounced session persistence, structured context chips,
-/// and live `VoiceDictationController` drafts.
+/// Manages per-project conversation state, multi-profile provider persistence & discovery,
+/// live `AgentTurnOrchestrator` execution across offline deterministic routing, Apple on-device
+/// Foundation Models, and cloud/local BYOK SSE, interactive clarification pauses, Fresh Eyes
+/// code review, off-main Store 3 context budgeting, debounced session persistence, structured
+/// context chips, and live `VoiceDictationController` drafts.
 @MainActor
 @Observable
 final class ChatViewModel {
@@ -25,12 +26,30 @@ final class ChatViewModel {
     var liveStreamingMarkdown: String = ""
     var liveStreamingBlocks: [MarkdownBlock] = []
     var liveToolActivityNote: String?
+    var activeToolInputPreview: ToolInputLivePreview?
+    var activeRetryNotice: String?
 
     var selectedMode: AgentMode = .inspect
     var selectedProvider: ProviderID = .appleOnDevice
     var selectedDeploymentID: String = ProviderCatalog.appleOnDevice.id
     var selectedEffort: ReasoningEffort = .auto
     var localModelStatus: LocalModelAvailabilityStatus = AppleOnDeviceAvailability.currentStatus()
+
+    /// Multi-profile provider store state synced with `ProviderProfileStore`.
+    var profiles: [ProviderProfile] = ProviderProfileStore.defaultBuiltInProfiles()
+    var routingConfig: ProviderRoutingConfig = ProviderRoutingConfig(
+        activeProfileID: ProviderProfileStore.appleOnDeviceProfileID
+    )
+    var discoveredModelsByProfileID: [UUID: [DiscoveredModel]] = [:]
+    var modelsFetchedAtByProfileID: [UUID: Date] = [:]
+    var profileCredentialStatusByID: [UUID: Bool] = [:]
+    var profileMaskedKeyByID: [UUID: String] = [:]
+
+    /// Interactive mid-turn clarification & Fresh Eyes independent review state.
+    var pendingClarificationRequest: AgentClarificationRequest?
+    var freshEyesResult: FreshEyesReviewResult?
+    var isFreshEyesSheetPresented: Bool = false
+    var isRunningFreshEyesReview: Bool = false
 
     var usageSnapshot: TokenUsageSnapshot = TokenUsageSnapshot(
         activeContextTokens: 0,
@@ -59,6 +78,8 @@ final class ChatViewModel {
     @ObservationIgnored let contextEngine = ContextBudgetEngine()
     @ObservationIgnored let orchestrator = AgentTurnOrchestrator()
     @ObservationIgnored let voiceDictation = VoiceDictationController()
+    @ObservationIgnored let profileStore = ProviderProfileStore()
+    @ObservationIgnored let modelCache = ProviderModelCache()
 
     @ObservationIgnored var appBridge: (any RivetAppControlBridge)?
     @ObservationIgnored var boundProjectID: String?
@@ -77,14 +98,68 @@ final class ChatViewModel {
     @ObservationIgnored var budgetGeneration: UInt64 = 0
     @ObservationIgnored var apiKeyProbeTask: Task<Void, Never>?
     @ObservationIgnored var apiKeyProbeGeneration: UInt64 = 0
+    @ObservationIgnored var profileCredentialProbeTask: Task<Void, Never>?
+    @ObservationIgnored var profileCredentialProbeGeneration: UInt64 = 0
+    @ObservationIgnored var clarificationContinuation: CheckedContinuation<AgentClarificationResponse, Never>?
+
+    var activeProfile: ProviderProfile? {
+        profiles.first(where: { $0.id == routingConfig.activeProfileID }) ?? profiles.first
+    }
 
     init() {
         refreshAPIKeyStatuses()
+        Task { @MainActor [weak self] in
+            await self?.loadProviderProfiles()
+        }
     }
 
     /// Attaches the live host UI control bridge so `AgentTurnOrchestrator` tools & approvals operate live.
     func attachAppBridge(_ bridge: any RivetAppControlBridge) {
         self.appBridge = bridge
+    }
+
+    // MARK: - Interactive Agent Clarification (`agent.ask_user`)
+
+    /// Suspends the calling agent turn until the user submits or cancels `AgentClarificationSheet`.
+    func awaitUserClarification(_ request: AgentClarificationRequest) async -> AgentClarificationResponse {
+        if let existing = clarificationContinuation {
+            let staleID = pendingClarificationRequest?.id ?? request.id
+            clarificationContinuation = nil
+            pendingClarificationRequest = nil
+            existing.resume(returning: AgentClarificationResponse(requestID: staleID, wasCancelled: true))
+        }
+
+        if Task.isCancelled {
+            return AgentClarificationResponse(requestID: request.id, wasCancelled: true)
+        }
+
+        pendingClarificationRequest = request
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                self.clarificationContinuation = continuation
+            }
+        } onCancel: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.cancelClarificationRequest()
+            }
+        }
+    }
+
+    /// Completes the active clarification request with the user's selected options and/or free text.
+    func submitClarificationResponse(_ response: AgentClarificationResponse) {
+        let continuation = clarificationContinuation
+        clarificationContinuation = nil
+        pendingClarificationRequest = nil
+        continuation?.resume(returning: response)
+    }
+
+    /// Cancels any active clarification request cleanly so no continuation can ever leak.
+    func cancelClarificationRequest() {
+        let requestID = pendingClarificationRequest?.id ?? UUID()
+        let continuation = clarificationContinuation
+        clarificationContinuation = nil
+        pendingClarificationRequest = nil
+        continuation?.resume(returning: AgentClarificationResponse(requestID: requestID, wasCancelled: true))
     }
 
     // MARK: - Session Persistence (Debounced & Off-@MainActor)
@@ -93,14 +168,19 @@ final class ChatViewModel {
     func loadSession(for projectID: String, layout: ProjectWorkspaceLayout) async {
         persistSession(immediate: true)
         stopVoiceDictation()
+        cancelClarificationRequest()
         boundProjectID = projectID
         boundLayout = layout
         lastError = nil
         liveStreamingMarkdown = ""
         liveStreamingBlocks = []
         liveToolActivityNote = nil
+        activeToolInputPreview = nil
+        activeRetryNotice = nil
         pendingBranchParentID = nil
         contextChips = []
+
+        await loadProviderProfiles()
 
         let loaded = await Task.detached(priority: .userInitiated) {
             Self.readPersistedSession(in: layout)
@@ -112,26 +192,24 @@ final class ChatViewModel {
             queuedFollowUps = session.queuedFollowUps
             attachedPaths = session.attachedPaths
             selectedMode = session.selectedMode
-            selectedProvider = session.selectedProvider
-            selectedDeploymentID = session.selectedDeploymentID
             selectedEffort = session.selectedEffort
             journalFacts = session.journalFacts
             totalInputTokensAccumulated = session.totalInputTokens
             totalOutputTokensAccumulated = session.totalOutputTokens
             scrollAnchorMessageID = session.scrollAnchorMessageID ?? session.messages.last?.id
+            syncSelectionFromActiveProfile()
         } else {
             messages = []
             composerText = ""
             queuedFollowUps = []
             attachedPaths = []
             selectedMode = .inspect
-            selectedProvider = .appleOnDevice
-            selectedDeploymentID = ProviderCatalog.appleOnDevice.id
             selectedEffort = .auto
             journalFacts = []
             totalInputTokensAccumulated = 0
             totalOutputTokensAccumulated = 0
             scrollAnchorMessageID = nil
+            syncSelectionFromActiveProfile()
         }
 
         clampSelectedEffortToDeployment()
@@ -191,6 +269,10 @@ final class ChatViewModel {
     // MARK: - Provider, Model & Effort Selection
 
     func selectedDeployment() -> ModelDeploymentRecord {
+        if let active = activeProfile,
+           let resolved = try? active.resolvedDeployment() {
+            return resolved
+        }
         if let exact = ProviderCatalog.referenceDeployments.first(where: { $0.id == selectedDeploymentID }) {
             return exact
         }
@@ -203,9 +285,26 @@ final class ChatViewModel {
     func selectDeployment(_ deployment: ModelDeploymentRecord) {
         selectedDeploymentID = deployment.id
         selectedProvider = deployment.provider
+
+        if let matchingProfile = profiles.first(where: {
+            "profile-\($0.id.uuidString.lowercased())" == deployment.id
+        }) ?? profiles.first(where: { $0.preset.mappedProviderID == deployment.provider }) {
+            let matchedID = matchingProfile.id
+            routingConfig.activeProfileID = matchedID
+            Task { [profileStore] in
+                try? await profileStore.setActiveProfile(id: matchedID)
+            }
+        }
+
         clampSelectedEffortToDeployment()
         recomputeContextBudget()
         persistSession()
+    }
+
+    func syncSelectionFromActiveProfile() {
+        guard let active = activeProfile else { return }
+        selectedProvider = active.preset.mappedProviderID
+        selectedDeploymentID = "profile-\(active.id.uuidString.lowercased())"
     }
 
     func visibleEffortsForSelectedModel() -> [ReasoningEffort] {
@@ -242,6 +341,8 @@ final class ChatViewModel {
         liveStreamingMarkdown = ""
         liveStreamingBlocks = []
         liveToolActivityNote = nil
+        activeToolInputPreview = nil
+        activeRetryNotice = nil
         await activity.stopGenerationOnly()
         recomputeContextBudget()
         persistSession()
@@ -252,6 +353,7 @@ final class ChatViewModel {
         activeGenerationTask = nil
         activeJobTask?.cancel()
         activeJobTask = nil
+        cancelClarificationRequest()
         if let controller = activeTurnCancellation {
             await controller.stopJob()
             activeTurnCancellation = nil
@@ -262,6 +364,8 @@ final class ChatViewModel {
         liveStreamingMarkdown = ""
         liveStreamingBlocks = []
         liveToolActivityNote = nil
+        activeToolInputPreview = nil
+        activeRetryNotice = nil
         await activity.stopActiveJob()
         recomputeContextBudget()
         persistSession(immediate: true)

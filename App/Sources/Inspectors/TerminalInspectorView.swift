@@ -3,292 +3,252 @@ import RivetDesignSystem
 import RivetEnvironment
 import SwiftUI
 
-/// Multi-session interactive workspace terminal (`TerminalSessionManager`) with `.toolbarTitleMenu`
-/// session switching, `.navigationSubtitle` working directory, native `.searchable` scrollback search,
-/// edge-to-edge monospaced output, and a single-row bottom command bar.
+/// Real `SwiftTerm` VT100 multi-session terminal inspector supporting both Rivet's offline
+/// Native iOS RE CLI and interactive `NIOSSH` PTY sessions to Mac build hosts & Linux servers.
 struct TerminalInspectorView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let appState: RivetAppState
 
-    private let quickCommands = ["ls", "pwd", "find .", "env", "help"]
+    @State private var isSSHProfilesPresented: Bool = false
+    @State private var isShortcutsPresented: Bool = false
+    @State private var tabPendingClose: LiveTerminalTab? = nil
 
     init(appState: RivetAppState) {
         self.appState = appState
     }
 
-    private var inspector: InspectorViewModel { appState.inspectorViewModel }
-
-    private var activeSession: TerminalSession? {
-        if let activeID = inspector.activeTerminalSessionID,
-           let match = inspector.terminalSessions.first(where: { $0.id == activeID }) {
-            return match
-        }
-        return inspector.terminalSessions.first
-    }
-
-    private var matchedLineIDs: Set<UUID> {
-        Set(inspector.terminalSearchMatches.map(\.lineID))
-    }
-
-    private var titleText: String {
-        activeSession?.title ?? "Terminal"
-    }
-
-    private var subtitleText: String {
-        guard let session = activeSession else { return "Isolated Workspace Shell" }
-        return "\(session.currentWorkingDirectory) · \(session.activeBackend.displayName)"
-    }
+    private var runtime: TerminalRuntimeController { appState.terminalRuntime }
+    private var activeTab: LiveTerminalTab? { runtime.activeTab }
 
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
-        @Bindable var vm = inspector
 
-        Group {
-            if let session = activeSession {
-                scrollbackViewer(session: session, palette: palette)
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        commandInputBar(session: session, palette: palette)
-                    }
+        VStack(spacing: 0) {
+            if let errorBanner = activeErrorBanner {
+                errorStrip(message: errorBanner, palette: palette)
+            }
+
+            if let tab = activeTab {
+                RivetTerminalSurfaceView(
+                    tabID: tab.id,
+                    controller: runtime,
+                    shortcuts: runtime.shortcuts,
+                    colorScheme: colorScheme
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea(.container, edges: .bottom)
+                .rivetTechnicalLTR()
             } else {
-                ContentUnavailableView {
-                    Label("No Active Terminal Session", systemImage: "terminal")
-                } description: {
-                    Text("User shell sessions stay strictly isolated from agent jobs, host Keychain credentials, and unrelated projects.")
-                } actions: {
-                    Button {
-                        Task { await inspector.createTerminalSession() }
-                    } label: {
-                        Label("Open Workspace Shell", systemImage: "plus")
-                    }
-                    .buttonStyle(.glassProminent)
-                    .tint(palette.accent)
-                }
+                emptyBackendPicker(palette: palette)
             }
         }
         .background { palette.codeSurface.ignoresSafeArea() }
-        .navigationTitle(titleText)
-        .navigationSubtitle(subtitleText)
+        .navigationTitle(activeTab?.title ?? "Terminal")
+        .navigationSubtitle(activeTab?.statusText ?? "Choose Execution Backend")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(
-            text: $vm.terminalSearchQuery,
-            prompt: "Search scrollback…"
-        )
-        .onChange(of: vm.terminalSearchQuery) { _, newValue in
-            if newValue.isEmpty {
-                vm.terminalSearchMatches = []
-            } else {
-                Task { await inspector.searchActiveTerminalScrollback() }
-            }
-        }
         .toolbarTitleMenu {
-            if !inspector.terminalSessions.isEmpty {
-                Section("Sessions") {
-                    ForEach(inspector.terminalSessions) { session in
-                        Button {
-                            inspector.activeTerminalSessionID = session.id
-                            if !inspector.terminalSearchQuery.isEmpty {
-                                Task { await inspector.searchActiveTerminalScrollback() }
-                            }
-                        } label: {
-                            if session.id == activeSession?.id {
-                                Label(session.title, systemImage: "checkmark")
-                            } else {
-                                Label(session.title, systemImage: session.isRunningCommand ? "bolt.fill" : "terminal")
-                            }
-                        }
-                    }
-                }
-            }
-
-            Section {
-                Button {
-                    Task { await inspector.createTerminalSession() }
-                } label: {
-                    Label("New Session", systemImage: "plus")
-                }
-
-                if let session = activeSession {
-                    Button(role: .destructive) {
-                        Task { await inspector.closeTerminalSession(id: session.id) }
-                    } label: {
-                        Label("Close \(session.title)", systemImage: "xmark.circle")
-                    }
-                }
-            }
+            titleMenuContent
         }
         .toolbar {
-            if let session = activeSession, session.isRunningCommand {
+            if let tab = activeTab {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        Task { await inspector.interruptActiveTerminalCommand() }
+                        runtime.sendSignal(.sigint, tabID: tab.id)
                     } label: {
-                        Label("Interrupt", systemImage: "stop.circle.fill")
+                        Label("Interrupt (^C)", systemImage: "stop.circle")
                     }
-                    .tint(palette.statusError)
+                }
+            }
+
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    isSSHProfilesPresented = true
+                } label: {
+                    Label("SSH Hosts", systemImage: "server.rack")
                 }
             }
 
             ToolbarOverflowMenu {
-                Button("New Session", systemImage: "plus.rectangle.on.rectangle") {
-                    Task { await inspector.createTerminalSession() }
+                Button("New Native iOS RE CLI", systemImage: "apple.terminal") {
+                    Task { await runtime.openNativeRECLISession() }
                 }
-                Button("Interrupt Command", systemImage: "stop.circle") {
-                    Task { await inspector.interruptActiveTerminalCommand() }
+                Button("SSH Hosts", systemImage: "server.rack") {
+                    isSSHProfilesPresented = true
                 }
-                Button("Clear Scrollback", systemImage: "trash") {
-                    Task { await inspector.executeTerminalCommand("clear") }
+                Button("CLI Shortcuts", systemImage: "command.square") {
+                    isShortcutsPresented = true
+                }
+                if let tab = activeTab {
+                    Button("Clear Screen", systemImage: "eraser") {
+                        runtime.sendSignal(.clearScreen, tabID: tab.id)
+                    }
+                    Button("Close Session", systemImage: "xmark.circle", role: .destructive) {
+                        tabPendingClose = tab
+                    }
                 }
             }
+        }
+        .sheet(isPresented: $isSSHProfilesPresented) {
+            SSHProfilesSheet(runtime: runtime) { tabID in
+                runtime.selectTab(id: tabID)
+            }
+        }
+        .sheet(isPresented: $isShortcutsPresented) {
+            ManageTerminalShortcutsSheet(runtime: runtime)
+        }
+        .confirmationDialog(
+            "Close Terminal Session?",
+            item: $tabPendingClose
+        ) { tab in
+            Button("Close \(tab.title)", role: .destructive) {
+                Task { await runtime.closeTab(id: tab.id) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { tab in
+            Text("Terminates the active '\(tab.title)' session and closes its transport.")
         }
         .task {
-            await inspector.ensureDefaultTerminalSession()
+            await runtime.refreshSSHProfiles()
+            await runtime.refreshShortcuts()
         }
     }
 
-    // MARK: - Scrollback Canvas
+    // MARK: - Title Menu (Explicit Backend & Session Switcher)
 
     @ViewBuilder
-    private func scrollbackViewer(session: TerminalSession, palette: RivetPalette) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 3) {
-                    if session.lines.isEmpty {
-                        Text("Workspace shell ready (bounded at \(TerminalSession.maxScrollbackLines) lines). Supports pipes (|) and redirection (>, >>) inside this project copy.")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(palette.secondaryText)
-                            .padding(.vertical, 4)
-                    } else {
-                        ForEach(session.lines) { line in
-                            let isHit = matchedLineIDs.contains(line.id)
-                            Text(verbatim: line.text)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(lineColor(for: line.stream, palette: palette))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background {
-                                    if isHit {
-                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                            .fill(palette.statusWarning.opacity(colorScheme == .dark ? 0.28 : 0.18))
-                                    } else {
-                                        Color.clear
-                                    }
-                                }
-                                .textSelection(.enabled)
-                                .id(line.id)
+    private var titleMenuContent: some View {
+        if !runtime.tabs.isEmpty {
+            Section("Active Sessions") {
+                ForEach(runtime.tabs) { tab in
+                    Button {
+                        runtime.selectTab(id: tab.id)
+                    } label: {
+                        if tab.id == activeTab?.id {
+                            Label(tab.title, systemImage: "checkmark")
+                        } else {
+                            Label(tab.title, systemImage: symbolName(for: tab.method))
                         }
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-            }
-            .scrollEdgeEffectStyle(.soft, for: .all)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .rivetTechnicalLTR()
-            .onChange(of: session.lines.last?.id) { _, lastID in
-                guard let lastID else { return }
-                if reduceMotion {
-                    proxy.scrollTo(lastID, anchor: .bottom)
-                } else {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        proxy.scrollTo(lastID, anchor: .bottom)
                     }
                 }
             }
         }
-    }
 
-    // MARK: - Single-Row Command Input Bar
-
-    @ViewBuilder
-    private func commandInputBar(session: TerminalSession, palette: RivetPalette) -> some View {
-        @Bindable var vm = inspector
-        let isInputEmpty = vm.terminalInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-
-        HStack(spacing: 8) {
-            Menu {
-                Section("Quick Commands") {
-                    ForEach(quickCommands, id: \.self) { cmd in
-                        Button(cmd) {
-                            Task { await inspector.executeTerminalCommand(cmd) }
-                        }
-                    }
-                }
-                if !session.commandHistory.isEmpty {
-                    Section("History") {
-                        ForEach(Array(session.commandHistory.reversed().prefix(10).enumerated()), id: \.offset) { _, hist in
-                            Button(hist) {
-                                vm.terminalInput = hist
-                            }
-                        }
-                    }
-                }
+        Section("New Session") {
+            Button {
+                Task { await runtime.openNativeRECLISession() }
             } label: {
-                Image(systemName: "clock.arrow.circlepath")
-                    .accessibilityLabel("Commands and History")
+                Label("Native iOS RE CLI (Offline)", systemImage: "apple.terminal")
             }
-            .buttonStyle(.glass)
-            .controlSize(.small)
 
-            HStack(spacing: 6) {
-                Text(verbatim: "$")
-                    .font(.footnote.monospaced().weight(.semibold))
-                    .foregroundStyle(palette.accent)
-                    .accessibilityHidden(true)
-
-                TextField("Command (|, >, >>)…", text: $vm.terminalInput)
-                    .font(.footnote.monospaced())
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled(true)
-                    .submitLabel(.send)
-                    .rivetTechnicalLTR()
-                    .onSubmit {
-                        Task { await inspector.executeTerminalCommand() }
-                    }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background {
-                Capsule(style: .continuous)
-                    .fill(palette.surface)
-            }
-            .overlay {
-                if contrast == .increased {
-                    Capsule(style: .continuous)
-                        .strokeBorder(palette.hairline, lineWidth: 1)
+            ForEach(runtime.sshProfiles) { profile in
+                Button {
+                    Task { await runtime.openSSHSession(profile: profile) }
+                } label: {
+                    Label("SSH: \(profile.name)", systemImage: profile.hostRole.symbolName)
                 }
+                .disabled(runtime.isNetworkOptOut)
             }
 
             Button {
-                Task { await inspector.executeTerminalCommand() }
+                isSSHProfilesPresented = true
             } label: {
-                Image(systemName: "arrow.up")
-                    .font(.footnote.weight(.bold))
+                Label("Manage SSH Hosts…", systemImage: "server.rack")
             }
-            .buttonStyle(.glassProminent)
-            .tint(palette.accent)
-            .controlSize(.small)
-            .disabled(isInputEmpty)
-            .accessibilityLabel("Run Command")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background {
-            Rectangle()
-                .fill(.bar)
-                .ignoresSafeArea(edges: .bottom)
+
+            Button {
+                isShortcutsPresented = true
+            } label: {
+                Label("Manage CLI Shortcuts…", systemImage: "command.square")
+            }
         }
     }
 
-    private func lineColor(for stream: TerminalLineStream, palette: RivetPalette) -> Color {
-        switch stream {
-        case .input: return palette.accent
-        case .stdout: return palette.primaryText
-        case .stderr: return palette.statusError
-        case .system: return palette.statusWarning
+    // MARK: - Empty State & Error Strip
+
+    @ViewBuilder
+    private func emptyBackendPicker(palette: RivetPalette) -> some View {
+        ContentUnavailableView {
+            Label("Interactive VT100 Terminal", systemImage: "apple.terminal")
+        } description: {
+            Text("Launch Rivet's built-in offline Swift RE CLI (macho, otool, nm, disasm, strings, xxd, plist, git) or open a real SSH PTY to your Mac build host or Linux server.")
+        } actions: {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    emptyActionButtons(palette: palette)
+                }
+                VStack(spacing: 10) {
+                    emptyActionButtons(palette: palette)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func emptyActionButtons(palette: RivetPalette) -> some View {
+        Button {
+            Task { await runtime.openNativeRECLISession() }
+        } label: {
+            Label("Open Native iOS RE CLI", systemImage: "apple.terminal")
+        }
+        .buttonStyle(.glassProminent)
+        .tint(palette.accent)
+
+        Button {
+            isSSHProfilesPresented = true
+        } label: {
+            Label("Connect via SSH (Mac / Linux)", systemImage: "server.rack")
+        }
+        .buttonStyle(.glass)
+    }
+
+    @ViewBuilder
+    private func errorStrip(message: String, palette: RivetPalette) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(palette.statusError)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(palette.primaryText)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            Button {
+                runtime.clearError()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.semibold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(palette.secondaryText)
+            .accessibilityLabel("Dismiss Error")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background {
+            palette.statusError.opacity(colorScheme == .dark ? 0.18 : 0.10)
+        }
+    }
+
+    private var activeErrorBanner: String? {
+        if let tabErr = activeTab?.errorMessage, !tabErr.isEmpty {
+            return tabErr
+        }
+        if let err = runtime.lastError, !err.isEmpty {
+            return err
+        }
+        return nil
+    }
+
+    private func symbolName(for method: TerminalExecutionMethod) -> String {
+        switch method {
+        case .nativeRECLI:
+            return "apple.terminal"
+        case .remoteSSH:
+            return "network"
+        case .linuxRootfs:
+            return "shippingbox"
         }
     }
 }

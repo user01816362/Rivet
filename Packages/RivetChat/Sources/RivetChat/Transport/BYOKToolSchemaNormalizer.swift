@@ -91,7 +91,18 @@ enum BYOKToolSchemaNormalizer {
                 if let desc = extracted.description { entry["description"] = desc }
                 wireObj = entry
 
-            case .bedrockConverseEventStream, .appleFoundationModels:
+            case .bedrockConverseEventStream:
+                var params = extracted.parameters
+                if params["type"] == nil { params["type"] = "object" }
+                wireObj = [
+                    "toolSpec": [
+                        "name": wireName,
+                        "description": extracted.description ?? extracted.name,
+                        "inputSchema": ["json": params]
+                    ]
+                ]
+
+            case .appleFoundationModels:
                 wireObj = obj
             }
 

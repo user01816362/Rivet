@@ -28,6 +28,23 @@ struct WorkspaceCommandContext: Sendable {
     let projectID: String
     let activeBackend: ExecutionBackend
     let sanitizedCustomEnvironment: [String: String]
+    let commandHistory: [String]
+
+    init(
+        workspaceRoot: URL,
+        currentWorkingDirectory: String,
+        projectID: String,
+        activeBackend: ExecutionBackend,
+        sanitizedCustomEnvironment: [String: String],
+        commandHistory: [String] = []
+    ) {
+        self.workspaceRoot = workspaceRoot
+        self.currentWorkingDirectory = currentWorkingDirectory
+        self.projectID = projectID
+        self.activeBackend = activeBackend
+        self.sanitizedCustomEnvironment = sanitizedCustomEnvironment
+        self.commandHistory = commandHistory
+    }
 }
 
 /// Output of one stage or full pipeline run inside `WorkspaceCommandEngine`.
@@ -234,6 +251,15 @@ enum WorkspaceCommandEngine {
         return blockedTokens.contains { upper.contains($0) }
     }
 
+    static let supportedCommandNames: [String] = [
+        "base64", "cat", "cd", "clear", "cp", "cut", "diff", "disasm",
+        "echo", "env", "evidence", "file", "find", "git", "grep", "head",
+        "help", "hexdump", "history", "ls", "macho", "mkdir", "mv", "nm",
+        "otool", "plist", "pwd", "rm", "sed", "sha256", "sha256sum",
+        "sort", "stat", "strings", "swift-demangle", "tail", "touch",
+        "tr", "tree", "uniq", "wc", "xxd"
+    ]
+
     // MARK: - Stage Dispatch
 
     private static func runStage(
@@ -243,42 +269,60 @@ enum WorkspaceCommandEngine {
         allowStateMutation: Bool
     ) throws -> WorkspaceStageOutcome {
         switch stage.command {
-        case "pwd":
-            return WorkspaceStageOutcome(exitCode: 0, stdout: context.currentWorkingDirectory + "\n")
-        case "cd":
-            return runCD(arguments: stage.arguments, context: context, allowMutation: allowStateMutation)
-        case "ls":
-            return WorkspaceFileCommands.runLS(arguments: stage.arguments, context: context)
-        case "cat":
-            return try WorkspaceFileCommands.runCat(arguments: stage.arguments, stdin: stdin, context: context)
-        case "echo":
-            return runEcho(arguments: stage.arguments)
-        case "env":
-            return runEnv(context: context)
-        case "clear":
-            return WorkspaceStageOutcome(exitCode: 0, shouldClearScrollback: allowStateMutation)
-        case "help":
-            return WorkspaceStageOutcome(exitCode: 0, stdout: helpText)
-        case "head":
-            return try WorkspaceCommandBuiltins.runHead(arguments: stage.arguments, stdin: stdin, context: context)
-        case "tail":
-            return try WorkspaceCommandBuiltins.runTail(arguments: stage.arguments, stdin: stdin, context: context)
-        case "wc":
-            return try WorkspaceCommandBuiltins.runWC(arguments: stage.arguments, stdin: stdin, context: context)
-        case "grep":
-            return try WorkspaceCommandBuiltins.runGrep(arguments: stage.arguments, stdin: stdin, context: context)
-        case "find":
-            return try WorkspaceFileCommands.runFind(arguments: stage.arguments, context: context)
-        case "sha256":
-            return try WorkspaceFileCommands.runSHA256(arguments: stage.arguments, stdin: stdin, context: context)
-        case "stat":
-            return WorkspaceFileCommands.runStat(arguments: stage.arguments, context: context)
+        case "pwd": return WorkspaceStageOutcome(exitCode: 0, stdout: context.currentWorkingDirectory + "\n")
+        case "cd": return runCD(arguments: stage.arguments, context: context, allowMutation: allowStateMutation)
+        case "ls": return WorkspaceFileCommands.runLS(arguments: stage.arguments, context: context)
+        case "tree": return try NativePOSIXCommands.runTree(arguments: stage.arguments, context: context)
+        case "mkdir": return NativePOSIXCommands.runMkdir(arguments: stage.arguments, context: context)
+        case "touch": return NativePOSIXCommands.runTouch(arguments: stage.arguments, context: context)
+        case "cp": return NativePOSIXCommands.runCP(arguments: stage.arguments, context: context)
+        case "mv": return NativePOSIXCommands.runMV(arguments: stage.arguments, context: context)
+        case "rm": return NativePOSIXCommands.runRM(arguments: stage.arguments, context: context)
+        case "cat": return try WorkspaceFileCommands.runCat(arguments: stage.arguments, stdin: stdin, context: context)
+        case "head": return try WorkspaceCommandBuiltins.runHead(arguments: stage.arguments, stdin: stdin, context: context)
+        case "tail": return try WorkspaceCommandBuiltins.runTail(arguments: stage.arguments, stdin: stdin, context: context)
+        case "wc": return try WorkspaceCommandBuiltins.runWC(arguments: stage.arguments, stdin: stdin, context: context)
+        case "grep": return try WorkspaceCommandBuiltins.runGrep(arguments: stage.arguments, stdin: stdin, context: context)
+        case "find": return try WorkspaceFileCommands.runFind(arguments: stage.arguments, context: context)
+        case "stat": return WorkspaceFileCommands.runStat(arguments: stage.arguments, context: context)
+        case "diff": return NativePOSIXCommands.runDiff(arguments: stage.arguments, context: context)
+        case "sed": return try NativePOSIXCommands.runSed(arguments: stage.arguments, stdin: stdin, context: context)
+        case "sort": return try NativePOSIXCommands.runSort(arguments: stage.arguments, stdin: stdin, context: context)
+        case "uniq": return try NativePOSIXCommands.runUniq(arguments: stage.arguments, stdin: stdin, context: context)
+        case "cut": return try NativePOSIXCommands.runCut(arguments: stage.arguments, stdin: stdin, context: context)
+        case "tr": return NativePOSIXCommands.runTr(arguments: stage.arguments, stdin: stdin)
+        case "base64": return NativePOSIXCommands.runBase64(arguments: stage.arguments, stdin: stdin, context: context)
+        case "echo": return runEcho(arguments: stage.arguments)
+        case "env": return runEnv(context: context)
+        case "history": return runHistory(context: context)
+        case "clear": return WorkspaceStageOutcome(exitCode: 0, shouldClearScrollback: allowStateMutation)
+        case "help": return WorkspaceStageOutcome(exitCode: 0, stdout: helpText)
+        case "sha256", "sha256sum": return try WorkspaceFileCommands.runSHA256(arguments: stage.arguments, stdin: stdin, context: context)
+        case "file": return NativeRECommands.runFile(arguments: stage.arguments, context: context)
+        case "macho": return NativeRECommands.runMachO(arguments: stage.arguments, context: context)
+        case "otool": return NativeRECommands.runOtool(arguments: stage.arguments, context: context)
+        case "nm": return NativeRECommands.runNM(arguments: stage.arguments, context: context)
+        case "disasm": return NativeRECommands.runDisasm(arguments: stage.arguments, context: context)
+        case "strings": return try NativeRECommands.runStrings(arguments: stage.arguments, stdin: stdin, context: context)
+        case "xxd", "hexdump": return NativeRECommands.runXXD(arguments: stage.arguments, stdin: stdin, context: context)
+        case "plist": return NativeRECommands.runPlist(arguments: stage.arguments, context: context)
+        case "swift-demangle": return NativeRECommands.runSwiftDemangle(arguments: stage.arguments, stdin: stdin)
+        case "git": return NativeRECommands.runGit(arguments: stage.arguments, context: context)
+        case "evidence": return NativeRECommands.runEvidence(arguments: stage.arguments, context: context)
         default:
             return WorkspaceStageOutcome(
                 exitCode: 127,
                 stderr: "Unsupported workspace command '\(stage.command)'. Run 'help' to list available built-ins."
             )
         }
+    }
+
+    private static func runHistory(context: WorkspaceCommandContext) -> WorkspaceStageOutcome {
+        let lines = context.commandHistory.enumerated().map { idx, cmd in
+            String(format: "%4d  %@", idx + 1, cmd)
+        }
+        let out = lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
+        return WorkspaceStageOutcome(exitCode: 0, stdout: out)
     }
 
     // MARK: - Core Shell Built-ins
@@ -370,7 +414,7 @@ enum WorkspaceCommandEngine {
         }
     }
 
-    private static func isInsideImmutableOriginals(
+    static func isInsideImmutableOriginals(
         virtualPath: String,
         hostURL: URL,
         workspaceRoot: URL
@@ -394,11 +438,13 @@ enum WorkspaceCommandEngine {
     }
 
     private static let helpText = """
-    Rivet workspace commands (root-scoped via SafePath):
-      pwd, cd [dir], ls [-a] [-l] [path], cat [file...], head [-n N] [file],
-      tail [-n N] [file], wc [-l] [-w] [-c] [file], grep [-i] [-n] [-v] [-c] pattern [file...],
-      find [path] [-name glob] [-type f|d], sha256 [file...], stat <path>,
-      echo [-n] [text...], env, clear, help
-    Supports pipelines (|) and workspace-bounded redirection (> and >>).
+    Native iOS RE CLI (Built-in Swift Tools, root-scoped via SafePath):
+      POSIX: pwd, cd, ls [-laR], tree [-L N], mkdir [-p], touch, cp [-r], mv, rm [-rf],
+             cat, head, tail, wc, grep [-invcr], find, stat, diff, sed, sort [-urn],
+             uniq [-cdu], cut, tr, base64 [-d], echo, env, history, clear, help
+      RE:    file, macho, otool [-hlLS], nm [-ugC], disasm, strings [-n N],
+             xxd/hexdump [-s off -n len], sha256/sha256sum, plist, swift-demangle,
+             git [status|log|diff|branch], evidence <query>
+    Supports pipelines (|) and workspace-bounded redirection (> and >>). Originals/ is read-only.
     """
 }

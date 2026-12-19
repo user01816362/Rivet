@@ -113,6 +113,7 @@ public struct ToolExecutionContext: Sendable {
     public let cleanupCoordinator: CleanupTransactionCoordinator?
     public let appBridge: (any RivetAppControlBridge)?
     public let activeBackend: ExecutionBackend
+    public let requestClarification: (@Sendable (AgentClarificationRequest) async -> AgentClarificationResponse)?
 
     public init(
         workspace: ProjectWorkspaceLayout,
@@ -130,7 +131,8 @@ public struct ToolExecutionContext: Sendable {
         sdkManager: SDKManager? = nil,
         cleanupCoordinator: CleanupTransactionCoordinator? = nil,
         appBridge: (any RivetAppControlBridge)? = nil,
-        activeBackend: ExecutionBackend = .nativeIOSWorkspace
+        activeBackend: ExecutionBackend = .nativeIOSWorkspace,
+        requestClarification: (@Sendable (AgentClarificationRequest) async -> AgentClarificationResponse)? = nil
     ) {
         self.workspace = workspace
         self.taskID = taskID
@@ -150,14 +152,16 @@ public struct ToolExecutionContext: Sendable {
         self.cleanupCoordinator = cleanupCoordinator
         self.appBridge = appBridge
         self.activeBackend = activeBackend
+        self.requestClarification = requestClarification
     }
 
-    /// Returns a copy of this context with updated `sourceTaint`, `stepIndex`, or `idempotencyKey`
-    /// while preserving all host-owned stores, managers, and authorization scopes verbatim.
+    /// Returns a copy of this context with updated `sourceTaint`, `stepIndex`, `idempotencyKey`,
+    /// or `requestClarification` while preserving all host-owned stores, managers, and scopes verbatim.
     public func with(
         sourceTaint: TaintInspectionResult? = nil,
         stepIndex: Int? = nil,
-        idempotencyKey: String? = nil
+        idempotencyKey: String? = nil,
+        requestClarification: (@Sendable (AgentClarificationRequest) async -> AgentClarificationResponse)? = nil
     ) -> ToolExecutionContext {
         ToolExecutionContext(
             workspace: workspace,
@@ -175,7 +179,8 @@ public struct ToolExecutionContext: Sendable {
             sdkManager: sdkManager,
             cleanupCoordinator: cleanupCoordinator,
             appBridge: appBridge,
-            activeBackend: activeBackend
+            activeBackend: activeBackend,
+            requestClarification: requestClarification ?? self.requestClarification
         )
     }
 }

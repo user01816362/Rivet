@@ -32,6 +32,8 @@ public struct ChatAttachment: Identifiable, Codable, Hashable, Sendable {
     public let evidenceID: String?
     public let sha256Digest: String?
     public let isSubstitutedReference: Bool
+    public let imageBase64: String?
+    public let mimeType: String?
 
     public init(
         id: String,
@@ -43,7 +45,9 @@ public struct ChatAttachment: Identifiable, Codable, Hashable, Sendable {
         imagePixelHeight: Int? = nil,
         evidenceID: String? = nil,
         sha256Digest: String? = nil,
-        isSubstitutedReference: Bool = false
+        isSubstitutedReference: Bool = false,
+        imageBase64: String? = nil,
+        mimeType: String? = nil
     ) {
         self.id = id
         self.filename = filename
@@ -55,6 +59,8 @@ public struct ChatAttachment: Identifiable, Codable, Hashable, Sendable {
         self.evidenceID = evidenceID
         self.sha256Digest = sha256Digest
         self.isSubstitutedReference = isSubstitutedReference
+        self.imageBase64 = imageBase64
+        self.mimeType = mimeType
     }
 }
 

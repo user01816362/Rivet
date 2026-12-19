@@ -7,6 +7,7 @@ import RivetChat
 import RivetCore
 import RivetDesignSystem
 import RivetEnvironment
+import RivetWorkbench
 import SwiftUI
 
 /// Root `@MainActor @Observable` application state unifying workspace storage, chat,
@@ -41,6 +42,8 @@ final class RivetAppState {
     let chatViewModel: ChatViewModel
     let inspectorViewModel: InspectorViewModel
     let activityViewModel: ActivityViewModel
+    let sdkViewModel: SDKInspectorViewModel
+    let terminalRuntime: TerminalRuntimeController
 
     var selectedSegment: WorkspaceSegment = .chat
     var presentedSheet: AppModalSheet?
@@ -56,12 +59,16 @@ final class RivetAppState {
         workspaceStore: WorkspaceStore? = nil,
         chatViewModel: ChatViewModel? = nil,
         inspectorViewModel: InspectorViewModel? = nil,
-        activityViewModel: ActivityViewModel? = nil
+        activityViewModel: ActivityViewModel? = nil,
+        sdkViewModel: SDKInspectorViewModel? = nil,
+        terminalRuntime: TerminalRuntimeController? = nil
     ) {
         self.workspaceStore = workspaceStore ?? WorkspaceStore()
         self.chatViewModel = chatViewModel ?? ChatViewModel()
         self.inspectorViewModel = inspectorViewModel ?? InspectorViewModel()
         self.activityViewModel = activityViewModel ?? ActivityViewModel()
+        self.sdkViewModel = sdkViewModel ?? SDKInspectorViewModel()
+        self.terminalRuntime = terminalRuntime ?? TerminalRuntimeController()
 
         if let rawMode = UserDefaults.standard.string(forKey: Self.appearanceDefaultsKey),
            let savedMode = RivetAppearanceMode(rawValue: rawMode) {
@@ -161,7 +168,13 @@ final class RivetAppState {
             sdkManager: inspectorViewModel.sdkManager,
             cleanupCoordinator: inspectorViewModel.cleanupCoordinator,
             appBridge: makeAppControlBridge(),
-            activeBackend: inspectorViewModel.latestEnvPlan?.selectedBackend ?? .nativeIOSWorkspace
+            activeBackend: inspectorViewModel.latestEnvPlan?.selectedBackend ?? .nativeIOSWorkspace,
+            requestClarification: { [weak self] request in
+                guard let chatViewModel = await MainActor.run(body: { self?.chatViewModel }) else {
+                    return AgentClarificationResponse(requestID: request.id, wasCancelled: true)
+                }
+                return await chatViewModel.awaitUserClarification(request)
+            }
         )
     }
 
@@ -323,6 +336,16 @@ final class RivetAppState {
         await activityViewModel.bind(to: layout)
         await chatViewModel.loadSession(for: project.id, layout: layout)
         await inspectorViewModel.bind(to: layout, networkOptOut: project.networkOptOut)
+        await sdkViewModel.bind(
+            to: layout,
+            networkOptOut: project.networkOptOut,
+            sdkManager: inspectorViewModel.sdkManager
+        )
+        await terminalRuntime.bind(
+            to: layout,
+            networkOptOut: project.networkOptOut,
+            cleanupCoordinator: inspectorViewModel.cleanupCoordinator
+        )
     }
 
     private func handleIncomingFileURL(_ url: URL) async {

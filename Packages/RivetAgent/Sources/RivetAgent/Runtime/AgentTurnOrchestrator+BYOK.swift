@@ -9,6 +9,7 @@ extension AgentTurnOrchestrator {
         request: AgentTurnRequest,
         context: ToolExecutionContext,
         cancellation: AgentTurnCancellationController,
+        drainQueuedSteers: (@Sendable () async -> [String])?,
         onUpdate: (@Sendable (AgentTurnStreamUpdate) -> Void)?
     ) async -> AgentTurnResult {
         var workingTranscript = appendUserMessageIfNeeded(prompt: request.prompt, to: request.transcript)
@@ -20,7 +21,7 @@ extension AgentTurnOrchestrator {
             runningTaint: context.sourceTaint,
             stepCounter: context.stepIndex
         )
-        let turnCap = min(Self.hardMaxToolTurns, max(1, request.maxToolTurns))
+        let turnCap = min(Self.hardMaxToolTurns, max(1, request.explicitMaxToolTurns ?? self.maxToolTurns))
 
         for turn in 1...turnCap {
             if let stop = await currentStopReason(cancellation: cancellation) {
@@ -54,7 +55,7 @@ extension AgentTurnOrchestrator {
                 uploadConfirmed: request.uploadConfirmed,
                 toolSchemasJSON: toolSchemas
             )
-            let streamOutcome = await consumeSingleStreamingTurn(
+            let streamOutcome = await consumeStreamingTurnWithRetries(
                 payload: payload,
                 deployment: request.deployment,
                 apiKey: request.apiKey,
@@ -93,7 +94,20 @@ extension AgentTurnOrchestrator {
                     opaqueContinuationItems: streamOutcome.reconciler.opaqueContinuationItems,
                     turnIndex: workingTranscript.messages.count
                 )
+                workingTranscript.messages.append(finalMsg)
                 state.appendedMessages.append(finalMsg)
+
+                // If the user queued mid-run steering while text was finishing, inject it and continue cleanly!
+                if turn < turnCap {
+                    let injected = await appendQueuedSteers(
+                        from: drainQueuedSteers,
+                        to: &workingTranscript,
+                        state: &state
+                    )
+                    if injected > 0 {
+                        continue
+                    }
+                }
                 return state.makeResult(stopReason: .completed, turnsExecuted: turn)
             }
 
@@ -132,12 +146,19 @@ extension AgentTurnOrchestrator {
             workingTranscript.messages.append(toolReplyMsg)
             state.appendedMessages.append(assistantCallMsg)
             state.appendedMessages.append(toolReplyMsg)
+
+            // Inject any queued mid-run user steering instructions cleanly between tool turns.
+            _ = await appendQueuedSteers(
+                from: drainQueuedSteers,
+                to: &workingTranscript,
+                state: &state
+            )
         }
 
         return state.makeResult(stopReason: .maxToolTurnsReached, turnsExecuted: turnCap)
     }
 
-    // MARK: - Streaming Consumer & Policy-Gated Tool Execution
+    // MARK: - Policy-Gated Tool Execution
 
     func executePolicyGatedTool(
         toolName: String,
@@ -201,44 +222,7 @@ extension AgentTurnOrchestrator {
         return (result, taint.containsInjectionSignal ? taint : nil)
     }
 
-    // MARK: - Private Loop Helpers
-
-    private struct BYOKLoopState {
-        var allReceipts: [RivetToolExecutionResult] = []
-        var appendedMessages: [ChatMessage] = []
-        var runningTaint: TaintInspectionResult?
-        var stepCounter: Int
-        var lastPayload: OutgoingContextPayload?
-        var lastUsage: StreamTurnUsage?
-        var combinedText: String = ""
-        var combinedReasoning: String = ""
-
-        func makeResult(
-            stopReason: AgentTurnStopReason,
-            turnsExecuted: Int,
-            error: RivetStructuredError? = nil
-        ) -> AgentTurnResult {
-            AgentTurnResult(
-                route: .byokStreaming,
-                stopReason: stopReason,
-                assistantText: combinedText.isEmpty ? (error?.message ?? "") : combinedText,
-                reasoningSummary: combinedReasoning,
-                toolReceipts: allReceipts,
-                appendedMessages: appendedMessages,
-                outgoingContext: lastPayload,
-                usage: lastUsage,
-                finalTaint: runningTaint,
-                turnsExecuted: turnsExecuted,
-                error: error
-            )
-        }
-    }
-
-    private func currentStopReason(cancellation: AgentTurnCancellationController) async -> AgentTurnStopReason? {
-        if await cancellation.isJobStopped() { return .stoppedJob }
-        if await cancellation.isGenerationStopped() { return .stoppedGeneration }
-        return nil
-    }
+    // MARK: - Batch Tool Execution
 
     private func executeBatchOfToolCalls(
         readyCalls: [ReconciledToolCall],
@@ -322,93 +306,5 @@ extension AgentTurnOrchestrator {
             )
         }
         return results
-    }
-
-    private func consumeSingleStreamingTurn(
-        payload: OutgoingContextPayload,
-        deployment: ModelDeploymentRecord,
-        apiKey: String?,
-        options: ProviderRequestOptions,
-        networkOptOut: Bool,
-        schemaRequirements: [ToolSchemaRequirement],
-        cancellation: AgentTurnCancellationController,
-        onUpdate: (@Sendable (AgentTurnStreamUpdate) -> Void)?
-    ) async -> (reconciler: StreamEventReconciler, error: RivetStructuredError?) {
-        let initialReconciler = StreamEventReconciler(toolSchemas: schemaRequirements)
-        let factory = streamFactory
-
-        let streamTask = Task<(StreamEventReconciler, RivetStructuredError?), Never> {
-            var localReconciler = initialReconciler
-            do {
-                let stream = try factory(payload, deployment, apiKey, options, networkOptOut)
-                for try await event in stream {
-                    if Task.isCancelled {
-                        localReconciler.stopGeneration()
-                        return (localReconciler, nil)
-                    }
-                    localReconciler.apply(event)
-                    switch event {
-                    case .textDelta(_, _, let delta):
-                        onUpdate?(.textDelta(delta))
-                    case .reasoningSummaryDelta(_, _, let delta):
-                        onUpdate?(.reasoningSummaryDelta(delta))
-                    default:
-                        break
-                    }
-                }
-                localReconciler.finishEOF()
-                if case .failed(let code, let message, _, _) = localReconciler.state {
-                    let err = RivetStructuredError(
-                        code: "chat.stream.\(code)",
-                        stage: "byok-stream",
-                        message: message,
-                        nextAction: "Check provider status, credentials, and quota before retrying."
-                    )
-                    return (localReconciler, err)
-                }
-                return (localReconciler, nil)
-            } catch is CancellationError {
-                localReconciler.stopGeneration()
-                return (localReconciler, nil)
-            } catch {
-                return (localReconciler, DeterministicToolExecutor.normalizeError(error, toolName: "byok.stream"))
-            }
-        }
-
-        await cancellation.registerGenerationCancel { streamTask.cancel() }
-        let result = await streamTask.value
-        await cancellation.registerGenerationCancel(nil)
-        return result
-    }
-
-    private func selectedToolDefinitions(for request: AgentTurnRequest) -> [RivetToolDefinition] {
-        guard let names = request.exposedToolNames else {
-            return executor.registry.tools
-        }
-        let allowed = Set(names)
-        return executor.registry.tools.filter { allowed.contains($0.name) }
-    }
-
-    private func mergeTaint(
-        existing: TaintInspectionResult?,
-        incoming: TaintInspectionResult?
-    ) -> TaintInspectionResult? {
-        let baseContains = existing?.containsInjectionSignal ?? false
-        let inContains = incoming?.containsInjectionSignal ?? false
-        if !baseContains && !inContains {
-            return existing
-        }
-        var signals = existing?.matchedSignals ?? []
-        for s in incoming?.matchedSignals ?? [] where !signals.contains(s) {
-            signals.append(s)
-        }
-        let excerpt = (existing?.quarantinedExcerpt.isEmpty == false)
-            ? (existing?.quarantinedExcerpt ?? "")
-            : (incoming?.quarantinedExcerpt ?? "")
-        return TaintInspectionResult(
-            containsInjectionSignal: true,
-            matchedSignals: signals,
-            quarantinedExcerpt: excerpt
-        )
     }
 }

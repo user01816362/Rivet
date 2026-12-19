@@ -29,7 +29,13 @@ public enum AgentTurnStreamUpdate: Sendable {
     case toolCompleted(callID: String, result: RivetToolExecutionResult)
     case approvalRequested(AppApprovalRequest)
     case approvalResolved(requestID: String, approved: Bool)
+    case toolInputPreview(ToolInputLivePreview)
+    case clarificationRequested(AgentClarificationRequest)
+    case retryNotice(attempt: Int, delaySeconds: Double, reason: String)
 }
+
+/// Alias preserving source compatibility for observers referring to `AgentTurnEvent`.
+public typealias AgentTurnEvent = AgentTurnStreamUpdate
 
 /// Cooperative cancellation controller cleanly separating `stopGeneration()` (halts model text
 /// streaming only) from `stopJob()` (cancels both generation and deterministic tool steps).
@@ -91,6 +97,7 @@ public struct AgentTurnRequest: Sendable {
     public let previousProvider: ProviderID?
     public let uploadConfirmed: Bool
     public let maxToolTurns: Int
+    let explicitMaxToolTurns: Int?
     public let exposedToolNames: [String]?
     public let priorConversationInputTokens: Int
     public let priorConversationOutputTokens: Int
@@ -106,7 +113,7 @@ public struct AgentTurnRequest: Sendable {
         reasoningEffort: ReasoningEffort = .auto,
         previousProvider: ProviderID? = nil,
         uploadConfirmed: Bool = false,
-        maxToolTurns: Int = 6,
+        maxToolTurns: Int? = nil,
         exposedToolNames: [String]? = nil,
         priorConversationInputTokens: Int = 0,
         priorConversationOutputTokens: Int = 0
@@ -121,7 +128,14 @@ public struct AgentTurnRequest: Sendable {
         self.reasoningEffort = reasoningEffort
         self.previousProvider = previousProvider
         self.uploadConfirmed = uploadConfirmed
-        self.maxToolTurns = max(1, min(6, maxToolTurns))
+        if let requested = maxToolTurns {
+            let clamped = max(1, min(AgentTurnOrchestrator.hardMaxToolTurns, requested))
+            self.maxToolTurns = clamped
+            self.explicitMaxToolTurns = clamped
+        } else {
+            self.maxToolTurns = AgentTurnOrchestrator.defaultMaxToolTurns
+            self.explicitMaxToolTurns = nil
+        }
         self.exposedToolNames = exposedToolNames
         self.priorConversationInputTokens = max(0, priorConversationInputTokens)
         self.priorConversationOutputTokens = max(0, priorConversationOutputTokens)

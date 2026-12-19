@@ -212,6 +212,22 @@ extension TypedToolRegistry {
             ],
             resultSchemaSummary: "{ restoredSHA256, isByteIdentical }"
         ),
+        RivetToolDefinition(
+            name: "workbench.arm64_patch_preset",
+            domain: "workbench",
+            summary: "Previews or applies an owned-project ARM64 binary instruction preset (nop, ret, return_0, return_1) with mandatory expected_hex verification, optional expected_lc_uuid check, dry_run default true, and automatic pre-patch CheckpointStore snapshot (strictly blocking Originals/).",
+            sideEffect: .workspaceMutation,
+            parameters: [
+                RivetToolParameter(name: "relativePath", type: "string", description: "Workspace-relative path to owned working binary (never Originals/).", isRequired: true),
+                RivetToolParameter(name: "fileOffset", type: "integer", description: "4-byte-aligned file byte offset to patch.", isRequired: true),
+                RivetToolParameter(name: "preset", type: "string", description: "ARM64 instruction preset.", isRequired: true, enumValues: ["nop", "ret", "return_0", "return_1"]),
+                RivetToolParameter(name: "expected_hex", type: "string", description: "Mandatory expected hex bytes currently at fileOffset matching preset byte length.", isRequired: true),
+                RivetToolParameter(name: "expected_lc_uuid", type: "string", description: "Optional Mach-O LC_UUID verification guard.", isRequired: false),
+                RivetToolParameter(name: "dry_run", type: "boolean", description: "Preview without mutating bytes (default true; pass 'false' to checkpoint and apply).", isRequired: false),
+                RivetToolParameter(name: "label", type: "string", description: "Optional patch label for checkpoint and receipt.", isRequired: false)
+            ],
+            resultSchemaSummary: "{ relativePath, preset, disassembly, fileOffset, expectedHex, replacementHex, dryRun, applied, originalSHA256, patchedSHA256, verifiedLCUUID, checkpointID, checkpointTargetPath, signatureImpactWarning }"
+        ),
 
         // SDK Manager & Honest Build Pipeline (8)
         RivetToolDefinition(

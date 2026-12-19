@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import RivetCore
 
@@ -105,6 +106,7 @@ enum WorkspaceCommandBuiltins {
         var showLineNumbers = false
         var invertMatch = false
         var countOnly = false
+        var recursive = false
         var positional: [String] = []
 
         for arg in arguments {
@@ -115,6 +117,7 @@ enum WorkspaceCommandBuiltins {
                     case "n": showLineNumbers = true
                     case "v": invertMatch = true
                     case "c": countOnly = true
+                    case "r", "R": recursive = true
                     default:
                         return WorkspaceStageOutcome(exitCode: 2, stderr: "grep: unsupported flag '-\(ch)'")
                     }
@@ -127,8 +130,10 @@ enum WorkspaceCommandBuiltins {
         guard let pattern = positional.first else {
             return WorkspaceStageOutcome(exitCode: 2, stderr: "grep: missing search pattern")
         }
-        let files = Array(positional.dropFirst())
-        let multiFile = files.count > 1
+        var files = Array(positional.dropFirst())
+        if files.isEmpty && recursive {
+            files = ["."]
+        }
 
         var sources: [(label: String?, text: String, truncated: Bool)] = []
         if files.isEmpty {
@@ -138,16 +143,29 @@ enum WorkspaceCommandBuiltins {
                 try Task.checkCancellation()
                 do {
                     let resolved = try WorkspaceCommandEngine.resolveWorkspacePath(rawPath, context: context)
-                    let read = try WorkspaceCommandEngine.readFileUTF8Bounded(
-                        at: resolved.hostURL,
-                        limitBytes: WorkspaceCommandEngine.maxOutputBytes
-                    )
-                    sources.append((rawPath, read.text, read.truncated))
+                    var isDir: ObjCBool = false
+                    if FileManager.default.fileExists(atPath: resolved.hostURL.path, isDirectory: &isDir), isDir.boolValue {
+                        guard recursive else {
+                            return WorkspaceStageOutcome(exitCode: 2, stderr: "grep: \(rawPath): Is a directory (use -r)")
+                        }
+                        try collectRecursiveFiles(
+                            hostURL: resolved.hostURL,
+                            virtualPath: resolved.virtualPath,
+                            into: &sources
+                        )
+                    } else {
+                        let read = try WorkspaceCommandEngine.readFileUTF8Bounded(
+                            at: resolved.hostURL,
+                            limitBytes: WorkspaceCommandEngine.maxOutputBytes
+                        )
+                        sources.append((rawPath, read.text, read.truncated))
+                    }
                 } catch {
                     return WorkspaceStageOutcome(exitCode: 2, stderr: "grep: \(rawPath): \(error.localizedDescription)")
                 }
             }
         }
+        let multiFile = sources.count > 1 || recursive
 
         let needle = caseInsensitive ? pattern.lowercased() : pattern
         var matchedAny = false
@@ -266,5 +284,32 @@ enum WorkspaceCommandBuiltins {
             result.removeLast()
         }
         return result
+    }
+
+    private static func collectRecursiveFiles(
+        hostURL: URL,
+        virtualPath: String,
+        into sources: inout [(label: String?, text: String, truncated: Bool)]
+    ) throws {
+        try Task.checkCancellation()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: hostURL.path).sorted()) ?? []
+        for name in names where !name.hasPrefix(".") {
+            let childURL = hostURL.appendingPathComponent(name)
+            let childVirtual = virtualPath == "/" ? "/\(name)" : "\(virtualPath)/\(name)"
+            var st = stat()
+            guard childURL.path.withCString({ Darwin.lstat($0, &st) }) == 0 else { continue }
+            let kind = st.st_mode & S_IFMT
+            if kind == S_IFLNK { continue }
+            if kind == S_IFDIR {
+                try collectRecursiveFiles(hostURL: childURL, virtualPath: childVirtual, into: &sources)
+            } else if kind == S_IFREG {
+                if let read = try? WorkspaceCommandEngine.readFileUTF8Bounded(
+                    at: childURL,
+                    limitBytes: WorkspaceCommandEngine.maxOutputBytes
+                ) {
+                    sources.append((childVirtual, read.text, read.truncated))
+                }
+            }
+        }
     }
 }

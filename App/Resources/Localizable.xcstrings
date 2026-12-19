@@ -97,86 +97,6 @@
         }
       }
     },
-    "Active Leases & 6-Step Cleanup" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "عقود البيئة النشطة والتنظيف من 6 خطوات"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Active Leases & 6-Step Cleanup"
-          }
-        }
-      }
-    },
-    "Active Target Slice" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "الشريحة المستهدفة النشطة"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Active Target Slice"
-          }
-        }
-      }
-    },
-    "Activity" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "النشاط"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Activity"
-          }
-        }
-      }
-    },
-    "Address Mode" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "وضع العنوان"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Address Mode"
-          }
-        }
-      }
-    },
-    "Advanced" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "متقدم"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Advanced"
-          }
-        }
-      }
-    },
     "AI & Providers" : {
       "localizations" : {
         "ar" : {
@@ -241,38 +161,6 @@
         }
       }
     },
-    "All" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "الكل"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "All"
-          }
-        }
-      }
-    },
-    "Ambiguous Matches" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "المطابقات الغامضة"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ambiguous Matches"
-          }
-        }
-      }
-    },
     "APFS Clone" : {
       "localizations" : {
         "ar" : {
@@ -289,6 +177,22 @@
         }
       }
     },
+    "API Key (Keychain)" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مفتاح API (سلسلة المفاتيح)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API Key (Keychain)"
+          }
+        }
+      }
+    },
     "APIs" : {
       "localizations" : {
         "ar" : {
@@ -301,70 +205,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "APIs"
-          }
-        }
-      }
-    },
-    "Appearance" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "المظهر"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Appearance"
-          }
-        }
-      }
-    },
-    "Apple Target Build" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "بناء هدف Apple"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple Target Build"
-          }
-        }
-      }
-    },
-    "Apply to Scratch Copy" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تطبيق على نسخة مسودة"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apply to Scratch Copy"
-          }
-        }
-      }
-    },
-    "Architecture Changes" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تغييرات المعمارية"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Architecture Changes"
           }
         }
       }
@@ -445,6 +285,470 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ARM64 Linux Tools"
+          }
+        }
+      }
+    },
+    "AWS SigV4 Credentials (Keychain)" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بيانات اعتماد AWS SigV4 (سلسلة المفاتيح)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AWS SigV4 Credentials (Keychain)"
+          }
+        }
+      }
+    },
+    "Active Leases & 6-Step Cleanup" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عقود البيئة النشطة والتنظيف من 6 خطوات"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Active Leases & 6-Step Cleanup"
+          }
+        }
+      }
+    },
+    "Active Model" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "النموذج النشط"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Active Model"
+          }
+        }
+      }
+    },
+    "Active Provider" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المزود النشط"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Active Provider"
+          }
+        }
+      }
+    },
+    "Active Provider & Apple On-Device" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المزود النشط و Apple على الجهاز"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Active Provider & Apple On-Device"
+          }
+        }
+      }
+    },
+    "Active SDK" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حزمة SDK النشطة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Active SDK"
+          }
+        }
+      }
+    },
+    "Active Sessions" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الجلسات النشطة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Active Sessions"
+          }
+        }
+      }
+    },
+    "Active Target Slice" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الشريحة المستهدفة النشطة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Active Target Slice"
+          }
+        }
+      }
+    },
+    "Active Transfer" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "النقل النشط"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Active Transfer"
+          }
+        }
+      }
+    },
+    "Activity" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "النشاط"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activity"
+          }
+        }
+      }
+    },
+    "Add Header" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إضافة ترويسة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Header"
+          }
+        }
+      }
+    },
+    "Add Host" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إضافة مضيف"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Host"
+          }
+        }
+      }
+    },
+    "Add Provider" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إضافة مزود"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Provider"
+          }
+        }
+      }
+    },
+    "Add SSH Host" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إضافة مضيف SSH"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add SSH Host"
+          }
+        }
+      }
+    },
+    "Add Shortcut" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إضافة اختصار"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Shortcut"
+          }
+        }
+      }
+    },
+    "Address Mode" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "وضع العنوان"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Address Mode"
+          }
+        }
+      }
+    },
+    "Advanced" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "متقدم"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Advanced"
+          }
+        }
+      }
+    },
+    "Agent Actions" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إجراءات الوكيل"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent Actions"
+          }
+        }
+      }
+    },
+    "Agent Defaults & Failover" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "افتراضيات الوكيل والتجاوز التلقائي"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent Defaults & Failover"
+          }
+        }
+      }
+    },
+    "All" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الكل"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All"
+          }
+        }
+      }
+    },
+    "Ambiguous Matches" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المطابقات الغامضة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ambiguous Matches"
+          }
+        }
+      }
+    },
+    "Appearance" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المظهر"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appearance"
+          }
+        }
+      }
+    },
+    "Apple Developer Downloads" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تنزيلات مطوري Apple"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Developer Downloads"
+          }
+        }
+      }
+    },
+    "Apple Target Build" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بناء هدف Apple"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Target Build"
+          }
+        }
+      }
+    },
+    "Apply to Scratch Copy" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تطبيق على نسخة مسودة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apply to Scratch Copy"
+          }
+        }
+      }
+    },
+    "Architecture Changes" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تغييرات المعمارية"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Architecture Changes"
+          }
+        }
+      }
+    },
+    "Auth Mode" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نمط المصادقة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auth Mode"
+          }
+        }
+      }
+    },
+    "Authentication" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المصادقة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authentication"
+          }
+        }
+      }
+    },
+    "Auto-Checkpoint Before Edits" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نقطة استعادة تلقائية قبل التعديل"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-Checkpoint Before Edits"
           }
         }
       }
@@ -657,6 +961,38 @@
         }
       }
     },
+    "CI Automated" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مؤتمت في CI"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CI Automated"
+          }
+        }
+      }
+    },
+    "CLI Shortcuts" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختصارات سطر الأوامر"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CLI Shortcuts"
+          }
+        }
+      }
+    },
     "Cancel" : {
       "localizations" : {
         "ar" : {
@@ -753,18 +1089,18 @@
         }
       }
     },
-    "CI Automated" : {
+    "Clarification Needed" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "مؤتمت في CI"
+            "value" : "مطلوب توضيح"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "CI Automated"
+            "value" : "Clarification Needed"
           }
         }
       }
@@ -781,6 +1117,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Clear"
+          }
+        }
+      }
+    },
+    "Clear Module Cache" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مسح ذاكرة الوحدات المؤقتة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear Module Cache"
+          }
+        }
+      }
+    },
+    "Close Session" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إغلاق الجلسة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close Session"
+          }
+        }
+      }
+    },
+    "Close Terminal Session?" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إغلاق جلسة الطرفية؟"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close Terminal Session?"
+          }
+        }
+      }
+    },
+    "Cloud Providers" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مزودو السحابة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud Providers"
           }
         }
       }
@@ -929,6 +1329,118 @@
         }
       }
     },
+    "Configured Providers" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المزودون المُعدّون"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configured Providers"
+          }
+        }
+      }
+    },
+    "Connect via SSH (Mac / Linux)" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الاتصال عبر SSH (Mac / Linux)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect via SSH (Mac / Linux)"
+          }
+        }
+      }
+    },
+    "Connected" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "متصل"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected"
+          }
+        }
+      }
+    },
+    "Connection" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الاتصال"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connection"
+          }
+        }
+      }
+    },
+    "Connection & Model Discovery" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الاتصال واكتشاف النماذج"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connection & Model Discovery"
+          }
+        }
+      }
+    },
+    "Connection Failed" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فشل الاتصال"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connection Failed"
+          }
+        }
+      }
+    },
+    "Connection Test" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختبار الاتصال"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connection Test"
+          }
+        }
+      }
+    },
     "Continue" : {
       "localizations" : {
         "ar" : {
@@ -957,6 +1469,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copied Endpoint"
+          }
+        }
+      }
+    },
+    "Copied Public Key" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم نسخ المفتاح العام"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copied Public Key"
           }
         }
       }
@@ -1025,6 +1553,22 @@
         }
       }
     },
+    "Copy Mac Command" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نسخ أمر Mac"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Mac Command"
+          }
+        }
+      }
+    },
     "Copy Paths" : {
       "localizations" : {
         "ar" : {
@@ -1041,6 +1585,22 @@
         }
       }
     },
+    "Copy Public Key" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نسخ المفتاح العام"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Public Key"
+          }
+        }
+      }
+    },
     "Copy VM + Bytes" : {
       "localizations" : {
         "ar" : {
@@ -1053,6 +1613,118 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copy VM + Bytes"
+          }
+        }
+      }
+    },
+    "Critical" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حرج"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Critical"
+          }
+        }
+      }
+    },
+    "Custom Anthropic-Compatible" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مخصص متوافق مع Anthropic"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom Anthropic-Compatible"
+          }
+        }
+      }
+    },
+    "Custom Endpoints" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نقاط نهاية مخصصة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom Endpoints"
+          }
+        }
+      }
+    },
+    "Custom Gemini-Compatible" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مخصص متوافق مع Gemini"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom Gemini-Compatible"
+          }
+        }
+      }
+    },
+    "Custom HTTPS Archive" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أرشيف HTTPS مخصص"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom HTTPS Archive"
+          }
+        }
+      }
+    },
+    "Custom Model ID" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "معرف نموذج مخصص"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom Model ID"
+          }
+        }
+      }
+    },
+    "Custom OpenAI-Compatible" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مخصص متوافق مع OpenAI"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom OpenAI-Compatible"
           }
         }
       }
@@ -1105,6 +1777,86 @@
         }
       }
     },
+    "Delete Custom Profile" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حذف الملف الشخصي المخصص"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete Custom Profile"
+          }
+        }
+      }
+    },
+    "Delete Installed SDK?" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حذف حزمة SDK المثبتة؟"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete Installed SDK?"
+          }
+        }
+      }
+    },
+    "Delete Provider Profile?" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حذف ملف المزود؟"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete Provider Profile?"
+          }
+        }
+      }
+    },
+    "Delete SDK" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حذف SDK"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete SDK"
+          }
+        }
+      }
+    },
+    "Delete SDK & Backup" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حذف SDK والنسخة الاحتياطية"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete SDK & Backup"
+          }
+        }
+      }
+    },
     "Dependencies" : {
       "localizations" : {
         "ar" : {
@@ -1133,6 +1885,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dependency Deltas"
+          }
+        }
+      }
+    },
+    "Deployment Target" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هدف النشر"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deployment Target"
+          }
+        }
+      }
+    },
+    "Deployment Targets" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أهداف النشر"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deployment Targets"
           }
         }
       }
@@ -1249,6 +2033,86 @@
         }
       }
     },
+    "Download & Extract Rootfs" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تنزيل واستخراج Rootfs"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download & Extract Rootfs"
+          }
+        }
+      }
+    },
+    "Download & Verify HTTPS SDK" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تنزيل والتحقق من SDK عبر HTTPS"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download & Verify HTTPS SDK"
+          }
+        }
+      }
+    },
+    "Duplicate" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تكرار"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Duplicate"
+          }
+        }
+      }
+    },
+    "Edit Provider" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعديل المزود"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit Provider"
+          }
+        }
+      }
+    },
+    "Edit SSH Host" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعديل مضيف SSH"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit SSH Host"
+          }
+        }
+      }
+    },
     "Edited" : {
       "localizations" : {
         "ar" : {
@@ -1345,6 +2209,22 @@
         }
       }
     },
+    "Execution Methods & Runtimes" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "طرق التنفيذ وبيئات التشغيل"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Execution Methods & Runtimes"
+          }
+        }
+      }
+    },
     "Expanded Delta" : {
       "localizations" : {
         "ar" : {
@@ -1377,18 +2257,18 @@
         }
       }
     },
-    "Explore Atlas Demo (Build 48 → 49)" : {
+    "Expected SHA-256 (Optional)" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "استكشاف عرض Atlas (البناء 48 → 49)"
+            "value" : "تجزئة SHA-256 المتوقعة (اختياري)"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Explore Atlas Demo (Build 48 → 49)"
+            "value" : "Expected SHA-256 (Optional)"
           }
         }
       }
@@ -1405,6 +2285,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Experiment"
+          }
+        }
+      }
+    },
+    "Explore Atlas Demo (Build 48 → 49)" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استكشاف عرض Atlas (البناء 48 → 49)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Explore Atlas Demo (Build 48 → 49)"
           }
         }
       }
@@ -1457,6 +2353,54 @@
         }
       }
     },
+    "Extract from Xcode on Mac" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الاستخراج من Xcode على Mac"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Extract from Xcode on Mac"
+          }
+        }
+      }
+    },
+    "Fallback Provider" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المزود الاحتياطي"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fallback Provider"
+          }
+        }
+      }
+    },
+    "Fetch Theos Releases" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جلب إصدارات Theos"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fetch Theos Releases"
+          }
+        }
+      }
+    },
     "File Offset" : {
       "localizations" : {
         "ar" : {
@@ -1501,6 +2445,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Files Handoff to Vela"
+          }
+        }
+      }
+    },
+    "Filter frameworks" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تصفية أطر العمل"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filter frameworks"
           }
         }
       }
@@ -1601,6 +2561,22 @@
         }
       }
     },
+    "Fresh Eyes Review" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مراجعة بعيون جديدة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fresh Eyes Review"
+          }
+        }
+      }
+    },
     "Full Bundle" : {
       "localizations" : {
         "ar" : {
@@ -1629,6 +2605,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Functions"
+          }
+        }
+      }
+    },
+    "Generate Ed25519 Keypair" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إنشاء زوج مفاتيح Ed25519"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generate Ed25519 Keypair"
+          }
+        }
+      }
+    },
+    "Generate Ed25519 Keypair Now" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إنشاء زوج مفاتيح Ed25519 الآن"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generate Ed25519 Keypair Now"
+          }
+        }
+      }
+    },
+    "Generate New Keypair" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إنشاء زوج مفاتيح جديد"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generate New Keypair"
           }
         }
       }
@@ -1729,6 +2753,38 @@
         }
       }
     },
+    "Host Role" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "دور المضيف"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host Role"
+          }
+        }
+      }
+    },
+    "Host Role & Authentication" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "دور المضيف والمصادقة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host Role & Authentication"
+          }
+        }
+      }
+    },
     "Identifiers" : {
       "localizations" : {
         "ar" : {
@@ -1741,6 +2797,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Identifiers"
+          }
+        }
+      }
+    },
+    "Identity & Endpoint" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الهوية ونقطة النهاية"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Identity & Endpoint"
           }
         }
       }
@@ -1761,6 +2833,38 @@
         }
       }
     },
+    "Import .sdk Folder" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استيراد مجلد .sdk"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import .sdk Folder"
+          }
+        }
+      }
+    },
+    "Import SDK Archive (.zip / .tar.xz)" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استيراد أرشيف SDK (.zip / .tar.xz)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import SDK Archive (.zip / .tar.xz)"
+          }
+        }
+      }
+    },
     "Import an IPA or Binary…" : {
       "localizations" : {
         "ar" : {
@@ -1777,6 +2881,22 @@
         }
       }
     },
+    "Import from Your Mac / Files / AirDrop" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الاستيراد من Mac / الملفات / AirDrop"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import from Your Mac / Files / AirDrop"
+          }
+        }
+      }
+    },
     "Imports" : {
       "localizations" : {
         "ar" : {
@@ -1789,6 +2909,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Imports"
+          }
+        }
+      }
+    },
+    "In-App Ed25519 SSH Keypair" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "زوج مفاتيح SSH Ed25519 داخل التطبيق"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In-App Ed25519 SSH Keypair"
           }
         }
       }
@@ -1857,6 +2993,54 @@
         }
       }
     },
+    "Install or Import iOS 27 SDK" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تثبيت أو استيراد iOS 27 SDK"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install or Import iOS 27 SDK"
+          }
+        }
+      }
+    },
+    "Installed" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مثبت"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installed"
+          }
+        }
+      }
+    },
+    "Interactive VT100 Terminal" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "طرفية VT100 تفاعلية"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interactive VT100 Terminal"
+          }
+        }
+      }
+    },
     "Interrupt" : {
       "localizations" : {
         "ar" : {
@@ -1869,6 +3053,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Interrupt"
+          }
+        }
+      }
+    },
+    "Interrupt (^C)" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مقاطعة (^C)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interrupt (^C)"
           }
         }
       }
@@ -1969,6 +3169,38 @@
         }
       }
     },
+    "Keychain" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سلسلة المفاتيح"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keychain"
+          }
+        }
+      }
+    },
+    "Keyless Local" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "محلي بدون مفتاح"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keyless Local"
+          }
+        }
+      }
+    },
     "Light" : {
       "localizations" : {
         "ar" : {
@@ -2001,6 +3233,22 @@
         }
       }
     },
+    "Linux Tooling Presets" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قوالب أدوات Linux"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linux Tooling Presets"
+          }
+        }
+      }
+    },
     "Load Commands" : {
       "localizations" : {
         "ar" : {
@@ -2029,6 +3277,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Load More"
+          }
+        }
+      }
+    },
+    "Local & LAN Servers" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "خوادم محلية وشبكة LAN"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local & LAN Servers"
           }
         }
       }
@@ -2129,6 +3393,70 @@
         }
       }
     },
+    "Manage & Download iOS 27 SDKs" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إدارة وتنزيل حزم iOS 27 SDK"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage & Download iOS 27 SDKs"
+          }
+        }
+      }
+    },
+    "Manage CLI Shortcuts…" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إدارة اختصارات سطر الأوامر…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage CLI Shortcuts…"
+          }
+        }
+      }
+    },
+    "Manage Providers & Models" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إدارة المزودين والنماذج"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage Providers & Models"
+          }
+        }
+      }
+    },
+    "Manage SSH Hosts…" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إدارة مضيفي SSH…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage SSH Hosts…"
+          }
+        }
+      }
+    },
     "Manual Tools Only (AI Off)" : {
       "localizations" : {
         "ar" : {
@@ -2177,6 +3505,22 @@
         }
       }
     },
+    "Max Tool Turns" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الحد الأقصى لجولات الأدوات"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Max Tool Turns"
+          }
+        }
+      }
+    },
     "Minimum Environment Planner" : {
       "localizations" : {
         "ar" : {
@@ -2189,6 +3533,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Minimum Environment Planner"
+          }
+        }
+      }
+    },
+    "Native iOS RE CLI" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سطر أوامر الهندسة العكسية الأصلي لـ iOS"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Native iOS RE CLI"
+          }
+        }
+      }
+    },
+    "Native iOS RE CLI (Offline)" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سطر أوامر الهندسة العكسية الأصلي لـ iOS (دون اتصال)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Native iOS RE CLI (Offline)"
           }
         }
       }
@@ -2225,6 +3601,38 @@
         }
       }
     },
+    "Needs Key" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحتاج إلى مفتاح"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs Key"
+          }
+        }
+      }
+    },
+    "New Native iOS RE CLI" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جلسة سطر أوامر iOS أصلية جديدة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Native iOS RE CLI"
+          }
+        }
+      }
+    },
     "New Session" : {
       "localizations" : {
         "ar" : {
@@ -2241,6 +3649,22 @@
         }
       }
     },
+    "New Shortcut" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختصار جديد"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Shortcut"
+          }
+        }
+      }
+    },
     "Next Page" : {
       "localizations" : {
         "ar" : {
@@ -2253,6 +3677,102 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Next Page"
+          }
+        }
+      }
+    },
+    "No Discovered Models" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يتم اكتشاف نماذج"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Discovered Models"
+          }
+        }
+      }
+    },
+    "No Issues Found" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يتم العثور على مشكلات"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Issues Found"
+          }
+        }
+      }
+    },
+    "No Matching Models" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا توجد نماذج مطابقة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Matching Models"
+          }
+        }
+      }
+    },
+    "No SSH Hosts Configured" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يتم إعداد مضيفي SSH"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No SSH Hosts Configured"
+          }
+        }
+      }
+    },
+    "No iOS SDKs Installed" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا توجد حزم iOS SDK مثبتة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No iOS SDKs Installed"
+          }
+        }
+      }
+    },
+    "Normalize iOS 26/27 .tbd for arm64" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تطبيع ملفات .tbd لـ iOS 26/27 لمعمارية arm64"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Normalize iOS 26/27 .tbd for arm64"
           }
         }
       }
@@ -2337,6 +3857,22 @@
         }
       }
     },
+    "Official Apple Download (Direct on Device)" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التنزيل الرسمي من Apple (مباشرة على الجهاز)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Official Apple Download (Direct on Device)"
+          }
+        }
+      }
+    },
     "Offline" : {
       "localizations" : {
         "ar" : {
@@ -2369,6 +3905,38 @@
         }
       }
     },
+    "On-Device ARM64 Linux Rootfs" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نظام ملفات ARM64 Linux على الجهاز"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On-Device ARM64 Linux Rootfs"
+          }
+        }
+      }
+    },
+    "Open CLI" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فتح سطر الأوامر"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open CLI"
+          }
+        }
+      }
+    },
     "Open Code Editor" : {
       "localizations" : {
         "ar" : {
@@ -2381,6 +3949,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open Code Editor"
+          }
+        }
+      }
+    },
+    "Open Native iOS RE CLI" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فتح سطر أوامر الهندسة العكسية الأصلي"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Native iOS RE CLI"
+          }
+        }
+      }
+    },
+    "Open SSH Terminal" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فتح طرفية SSH"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open SSH Terminal"
+          }
+        }
+      }
+    },
+    "Open Workspace Shell" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فتح صدفة مساحة العمل"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Workspace Shell"
           }
         }
       }
@@ -2417,18 +4033,18 @@
         }
       }
     },
-    "Open Workspace Shell" : {
+    "Open-Source & Custom HTTPS SDKs" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "فتح صدفة مساحة العمل"
+            "value" : "حزم SDK مفتوحة المصدر ومخصصة عبر HTTPS"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open Workspace Shell"
+            "value" : "Open-Source & Custom HTTPS SDKs"
           }
         }
       }
@@ -2625,6 +4241,22 @@
         }
       }
     },
+    "Preset" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الإعداد المسبق"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preset"
+          }
+        }
+      }
+    },
     "Preview Patch" : {
       "localizations" : {
         "ar" : {
@@ -2689,6 +4321,54 @@
         }
       }
     },
+    "Probe Fallback" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فحص بديل"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Probe Fallback"
+          }
+        }
+      }
+    },
+    "Product Build" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بناء المنتج"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Product Build"
+          }
+        }
+      }
+    },
+    "Profile Name" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اسم الملف الشخصي"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profile Name"
+          }
+        }
+      }
+    },
     "Project Network Opt-Out" : {
       "localizations" : {
         "ar" : {
@@ -2737,6 +4417,54 @@
         }
       }
     },
+    "Prompt Caching" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التخزين المؤقت للمطالبة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prompt Caching"
+          }
+        }
+      }
+    },
+    "Provider Options" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "خيارات المزود"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider Options"
+          }
+        }
+      }
+    },
+    "Provider Profile & Model" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ملف المزود والنموذج"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provider Profile & Model"
+          }
+        }
+      }
+    },
     "Providers & API Keys" : {
       "localizations" : {
         "ar" : {
@@ -2765,6 +4493,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Providers & Keychain Setup"
+          }
+        }
+      }
+    },
+    "Providers & Models" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المزودون والنماذج"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Providers & Models"
           }
         }
       }
@@ -2817,22 +4561,6 @@
         }
       }
     },
-    "Recipe" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "وصفة"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Recipe"
-          }
-        }
-      }
-    },
     "Rebuild FTS5 Index" : {
       "localizations" : {
         "ar" : {
@@ -2849,6 +4577,22 @@
         }
       }
     },
+    "Recipe" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "وصفة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recipe"
+          }
+        }
+      }
+    },
     "Reconcile" : {
       "localizations" : {
         "ar" : {
@@ -2861,6 +4605,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reconcile"
+          }
+        }
+      }
+    },
+    "Refresh Releases" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحديث الإصدارات"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refresh Releases"
+          }
+        }
+      }
+    },
+    "Regenerate Last Response" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعادة توليد آخر رد"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regenerate Last Response"
           }
         }
       }
@@ -2929,6 +4705,70 @@
         }
       }
     },
+    "Remote SSH (Mac / Linux)" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اتصال SSH بعيد (Mac / Linux)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remote SSH (Mac / Linux)"
+          }
+        }
+      }
+    },
+    "Remove Key" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إزالة المفتاح"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove Key"
+          }
+        }
+      }
+    },
+    "Remove Stored Credentials?" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إزالة بيانات الاعتماد المحفوظة؟"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove Stored Credentials?"
+          }
+        }
+      }
+    },
+    "Remove from Keychain" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إزالة من سلسلة المفاتيح"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove from Keychain"
+          }
+        }
+      }
+    },
     "Replay Welcome Guide" : {
       "localizations" : {
         "ar" : {
@@ -2977,6 +4817,70 @@
         }
       }
     },
+    "Reset Built-In Defaults" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعادة تعيين الافتراضيات المدمجة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset Built-In Defaults"
+          }
+        }
+      }
+    },
+    "Reset Default Shortcuts?" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعادة تعيين الاختصارات الافتراضية؟"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset Default Shortcuts?"
+          }
+        }
+      }
+    },
+    "Reset Key" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعادة تعيين المفتاح"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset Key"
+          }
+        }
+      }
+    },
+    "Reset Trusted Host Key?" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعادة تعيين مفتاح المضيف الموثوق؟"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset Trusted Host Key?"
+          }
+        }
+      }
+    },
     "Restore" : {
       "localizations" : {
         "ar" : {
@@ -3005,6 +4909,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Restore & Verify Hash"
+          }
+        }
+      }
+    },
+    "Restore Defaults" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استعادة الافتراضيات"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore Defaults"
           }
         }
       }
@@ -3057,6 +4977,118 @@
         }
       }
     },
+    "Review Summary" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ملخص المراجعة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review Summary"
+          }
+        }
+      }
+    },
+    "Reviewing…" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ المراجعة…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reviewing…"
+          }
+        }
+      }
+    },
+    "Rollback Installed SDK?" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استرجاع حزمة SDK المثبتة؟"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rollback Installed SDK?"
+          }
+        }
+      }
+    },
+    "Rollback to .previous" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الاسترجاع إلى .previous"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rollback to .previous"
+          }
+        }
+      }
+    },
+    "Rollback to Previous SDK" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الاسترجاع إلى SDK السابق"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rollback to Previous SDK"
+          }
+        }
+      }
+    },
+    "Rotate Ed25519 SSH Keypair?" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تدوير زوج مفاتيح Ed25519 SSH؟"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rotate Ed25519 SSH Keypair?"
+          }
+        }
+      }
+    },
+    "Rotate Key" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تدوير المفتاح"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rotate Key"
+          }
+        }
+      }
+    },
     "Run" : {
       "localizations" : {
         "ar" : {
@@ -3105,6 +5137,86 @@
         }
       }
     },
+    "SDK Manager" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مدير حزم SDK"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SDK Manager"
+          }
+        }
+      }
+    },
+    "SDK Metadata" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بيانات تعريف SDK"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SDK Metadata"
+          }
+        }
+      }
+    },
+    "SQLite FTS5" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SQLite FTS5"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SQLite FTS5"
+          }
+        }
+      }
+    },
+    "SSH Hosts" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مضيفو SSH"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH Hosts"
+          }
+        }
+      }
+    },
+    "SSH Hosts & Keys" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مضيفو ومفاتيح SSH"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH Hosts & Keys"
+          }
+        }
+      }
+    },
     "Save" : {
       "localizations" : {
         "ar" : {
@@ -3121,6 +5233,22 @@
         }
       }
     },
+    "Save AWS Credentials" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حفظ بيانات اعتماد AWS"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save AWS Credentials"
+          }
+        }
+      }
+    },
     "Save Recipe" : {
       "localizations" : {
         "ar" : {
@@ -3133,6 +5261,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Save Recipe"
+          }
+        }
+      }
+    },
+    "Save to Keychain" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حفظ في سلسلة المفاتيح"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save to Keychain"
           }
         }
       }
@@ -3197,22 +5341,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Scratch Binary Patch"
-          }
-        }
-      }
-    },
-    "SDK Manager" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "مدير حزم SDK"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SDK Manager"
           }
         }
       }
@@ -3313,6 +5441,22 @@
         }
       }
     },
+    "Select Model" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختيار النموذج"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select Model"
+          }
+        }
+      }
+    },
     "Send to Chat" : {
       "localizations" : {
         "ar" : {
@@ -3329,6 +5473,54 @@
         }
       }
     },
+    "Set Active" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعيين كنشط"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set Active"
+          }
+        }
+      }
+    },
+    "Set Active SDK" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعيين كحزمة SDK نشطة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set Active SDK"
+          }
+        }
+      }
+    },
+    "Set as Active Provider" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعيين كمزود نشط"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set as Active Provider"
+          }
+        }
+      }
+    },
     "Settings" : {
       "localizations" : {
         "ar" : {
@@ -3341,6 +5533,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Settings"
+          }
+        }
+      }
+    },
+    "Shortcut Details" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تفاصيل الاختصار"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shortcut Details"
+          }
+        }
+      }
+    },
+    "Sign in to Apple" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تسجيل الدخول إلى Apple"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in to Apple"
+          }
+        }
+      }
+    },
+    "Sign in with Apple ID & Download" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تسجيل الدخول بحساب Apple والتنزيل"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in with Apple ID & Download"
           }
         }
       }
@@ -3405,22 +5645,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Smart Dump Exported"
-          }
-        }
-      }
-    },
-    "SQLite FTS5" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SQLite FTS5"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SQLite FTS5"
           }
         }
       }
@@ -3517,6 +5741,86 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Strings"
+          }
+        }
+      }
+    },
+    "Submit Answers" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إرسال الإجابات"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Submit Answers"
+          }
+        }
+      }
+    },
+    "Suggested RE & SSH Shortcuts" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختصارات الهندسة العكسية و SSH المقترحة"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suggested RE & SSH Shortcuts"
+          }
+        }
+      }
+    },
+    "Suggestion" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اقتراح"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suggestion"
+          }
+        }
+      }
+    },
+    "Supports Tool Calling" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يدعم استدعاء الأدوات"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supports Tool Calling"
+          }
+        }
+      }
+    },
+    "Supports Vision" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يدعم الرؤية"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supports Vision"
           }
         }
       }
@@ -3665,6 +5969,118 @@
         }
       }
     },
+    "Test" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختبار"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Test"
+          }
+        }
+      }
+    },
+    "Test Connection" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختبار الاتصال"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Test Connection"
+          }
+        }
+      }
+    },
+    "Test Connection & Fetch Models" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختبار الاتصال وجلب النماذج"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Test Connection & Fetch Models"
+          }
+        }
+      }
+    },
+    "Testing Connection…" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ اختبار الاتصال…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Testing Connection…"
+          }
+        }
+      }
+    },
+    "Theos Community SDKs (theos/sdks)" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حزم مجتمع Theos (theos/sdks)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Theos Community SDKs (theos/sdks)"
+          }
+        }
+      }
+    },
+    "Transfer Notice" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إشعار النقل"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transfer Notice"
+          }
+        }
+      }
+    },
+    "URLs" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الروابط"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URLs"
+          }
+        }
+      }
+    },
     "Unified Diff" : {
       "localizations" : {
         "ar" : {
@@ -3697,18 +6113,50 @@
         }
       }
     },
-    "URLs" : {
+    "Use Apple On-Device" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "الروابط"
+            "value" : "استخدام Apple على الجهاز"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "URLs"
+            "value" : "Use Apple On-Device"
+          }
+        }
+      }
+    },
+    "Use Responses API" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استخدام Responses API"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use Responses API"
+          }
+        }
+      }
+    },
+    "VM Addr" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "العنوان الافتراضي"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VM Addr"
           }
         }
       }
@@ -3761,18 +6209,18 @@
         }
       }
     },
-    "VM Addr" : {
+    "Warning" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "العنوان الافتراضي"
+            "value" : "تحذير"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "VM Addr"
+            "value" : "Warning"
           }
         }
       }
@@ -3789,6 +6237,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Welcome to Rivet"
+          }
+        }
+      }
+    },
+    "Wire Format" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تنسيق البروتوكول"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wire Format"
           }
         }
       }
@@ -3821,6 +6285,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zero Private Keys"
+          }
+        }
+      }
+    },
+    "iOS SDK Manager" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مدير حزم iOS SDK"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS SDK Manager"
           }
         }
       }

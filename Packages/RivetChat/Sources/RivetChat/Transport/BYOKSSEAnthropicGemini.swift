@@ -13,10 +13,15 @@ extension BYOKSSEProtocolParser {
         case "message_start":
             if let message = json["message"] as? [String: Any] {
                 if let id = message["id"] as? String, !id.isEmpty { messageID = id }
-                if let usage = message["usage"] as? [String: Any],
-                   let inputTokens = usage["input_tokens"] as? Int {
-                    anthropicInputTokens = inputTokens
-                    return [.usage(messageID: messageID, inputTokens: inputTokens, outputTokens: 0, isEstimated: false)]
+                if let usage = message["usage"] as? [String: Any] {
+                    let uncached = (usage["input_tokens"] as? Int) ?? 0
+                    let cacheRead = (usage["cache_read_input_tokens"] as? Int) ?? 0
+                    let cacheCreate = (usage["cache_creation_input_tokens"] as? Int) ?? 0
+                    let totalInput = uncached + cacheRead + cacheCreate
+                    if totalInput > 0 || usage["input_tokens"] != nil {
+                        anthropicInputTokens = totalInput
+                        return [.usage(messageID: messageID, inputTokens: totalInput, outputTokens: 0, isEstimated: false)]
+                    }
                 }
             }
             return []

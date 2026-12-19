@@ -168,6 +168,10 @@ public enum PermissionPolicyEngine {
             return evaluateNetworkAndBudgets(tool: tool, arguments: arguments, scope: scope)
 
         case .workspaceMutation, .environmentMutation:
+            if tool.name == "project.notes",
+               arguments["action"]?.lowercased() == "read" {
+                return .allowed
+            }
             return .denied(
                 RivetStructuredError(
                     code: "agent.policy.inspect-read-only",

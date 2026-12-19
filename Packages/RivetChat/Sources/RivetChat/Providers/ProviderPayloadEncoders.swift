@@ -11,7 +11,8 @@ enum ProviderPayloadEncoders {
         mappedEffort: MappedEffortConfiguration,
         thinking: AnthropicThinkingConfiguration,
         maxTokens: Int,
-        tools: [[String: Any]]
+        tools: [[String: Any]],
+        enablePromptCaching: Bool = false
     ) throws -> ([String: Any], Int) {
         var messages: [[String: Any]] = []
         var opaqueCount = 0
@@ -33,6 +34,21 @@ enum ProviderPayloadEncoders {
             if !msg.content.isEmpty {
                 contentBlocks.append(["type": "text", "text": msg.content])
             }
+            for attachment in msg.attachments {
+                guard let b64 = attachment.imageBase64, !b64.isEmpty else { continue }
+                let resolved = PreFlightMessageNormalizer.resolveImageMIMEType(
+                    base64: b64,
+                    explicitMIME: attachment.mimeType
+                )
+                contentBlocks.append([
+                    "type": "image",
+                    "source": [
+                        "type": "base64",
+                        "media_type": resolved.mimeType,
+                        "data": resolved.rawBase64
+                    ]
+                ])
+            }
             for call in msg.toolCalls {
                 let parsedInput = ProviderRequestBuilder.parseJSONObject(call.argumentsJSON) ?? [:]
                 contentBlocks.append([
@@ -53,7 +69,30 @@ enum ProviderPayloadEncoders {
 
             guard !contentBlocks.isEmpty else { continue }
             let role = (msg.role == .assistant) ? "assistant" : "user"
-            messages.append(["role": role, "content": contentBlocks])
+            if var last = messages.last,
+               (last["role"] as? String) == role,
+               var existing = last["content"] as? [[String: Any]] {
+                existing.append(contentsOf: contentBlocks)
+                last["content"] = existing
+                messages[messages.count - 1] = last
+            } else {
+                messages.append(["role": role, "content": contentBlocks])
+            }
+        }
+
+        // Sliding 4-breakpoint prompt caching (1 system + 1 last tool + up to 2 trailing user/tool turns).
+        if enablePromptCaching && !messages.isEmpty {
+            let userIndices = messages.indices.filter { (messages[$0]["role"] as? String) == "user" }
+            for idx in userIndices.suffix(2) {
+                guard var blocks = messages[idx]["content"] as? [[String: Any]], !blocks.isEmpty else { continue }
+                if let targetBlockIdx = blocks.lastIndex(where: { block in
+                    let type = (block["type"] as? String) ?? ""
+                    return type != "thinking" && type != "redacted_thinking"
+                }) {
+                    blocks[targetBlockIdx]["cache_control"] = ["type": "ephemeral"]
+                    messages[idx]["content"] = blocks
+                }
+            }
         }
 
         var body: [String: Any] = [
@@ -63,7 +102,15 @@ enum ProviderPayloadEncoders {
             "stream": true
         ]
         if !payload.systemInstructions.isEmpty {
-            body["system"] = payload.systemInstructions
+            if enablePromptCaching {
+                body["system"] = [[
+                    "type": "text",
+                    "text": payload.systemInstructions,
+                    "cache_control": ["type": "ephemeral"]
+                ]]
+            } else {
+                body["system"] = payload.systemInstructions
+            }
         }
         // Independent effort configuration (`output_config.effort`) vs `thinking`.
         if let wireValue = mappedEffort.wireValue {
@@ -83,7 +130,11 @@ enum ProviderPayloadEncoders {
             body["thinking"] = ["type": "enabled", "budget_tokens": budgetTokens]
         }
         if !tools.isEmpty {
-            body["tools"] = tools
+            var encodedTools = tools
+            if enablePromptCaching {
+                encodedTools[encodedTools.count - 1]["cache_control"] = ["type": "ephemeral"]
+            }
+            body["tools"] = encodedTools
         }
         return (body, opaqueCount)
     }
@@ -113,6 +164,19 @@ enum ProviderPayloadEncoders {
 
             if !msg.content.isEmpty {
                 parts.append(["text": msg.content])
+            }
+            for attachment in msg.attachments {
+                guard let b64 = attachment.imageBase64, !b64.isEmpty else { continue }
+                let resolved = PreFlightMessageNormalizer.resolveImageMIMEType(
+                    base64: b64,
+                    explicitMIME: attachment.mimeType
+                )
+                parts.append([
+                    "inlineData": [
+                        "mimeType": resolved.mimeType,
+                        "data": resolved.rawBase64
+                    ]
+                ])
             }
             for call in msg.toolCalls {
                 let args = ProviderRequestBuilder.parseJSONObject(call.argumentsJSON) ?? [:]
@@ -165,13 +229,27 @@ enum ProviderPayloadEncoders {
         payload: OutgoingContextPayload,
         deployment: ModelDeploymentRecord,
         mappedEffort: MappedEffortConfiguration,
-        maxTokens: Int
+        maxTokens: Int,
+        tools: [[String: Any]] = []
     ) -> [String: Any] {
         var messages: [[String: Any]] = []
         for msg in payload.messages {
             var contentBlocks: [[String: Any]] = []
             if !msg.content.isEmpty {
                 contentBlocks.append(["text": msg.content])
+            }
+            for attachment in msg.attachments {
+                guard let b64 = attachment.imageBase64, !b64.isEmpty else { continue }
+                let resolved = PreFlightMessageNormalizer.resolveImageMIMEType(
+                    base64: b64,
+                    explicitMIME: attachment.mimeType
+                )
+                contentBlocks.append([
+                    "image": [
+                        "format": PreFlightMessageNormalizer.bedrockImageFormat(for: resolved.mimeType),
+                        "source": ["bytes": resolved.rawBase64]
+                    ]
+                ])
             }
             for call in msg.toolCalls {
                 contentBlocks.append([
@@ -193,7 +271,15 @@ enum ProviderPayloadEncoders {
             }
             guard !contentBlocks.isEmpty else { continue }
             let role = (msg.role == .assistant) ? "assistant" : "user"
-            messages.append(["role": role, "content": contentBlocks])
+            if var last = messages.last,
+               (last["role"] as? String) == role,
+               var existing = last["content"] as? [[String: Any]] {
+                existing.append(contentsOf: contentBlocks)
+                last["content"] = existing
+                messages[messages.count - 1] = last
+            } else {
+                messages.append(["role": role, "content": contentBlocks])
+            }
         }
 
         var body: [String: Any] = [
@@ -203,6 +289,12 @@ enum ProviderPayloadEncoders {
         ]
         if !payload.systemInstructions.isEmpty {
             body["system"] = [["text": payload.systemInstructions]]
+        }
+        if !tools.isEmpty {
+            body["toolConfig"] = [
+                "tools": tools,
+                "toolChoice": ["auto": [String: Any]()]
+            ]
         }
         if let wireValue = mappedEffort.wireValue {
             body["additionalModelRequestFields"] = ["reasoning_effort": wireValue]

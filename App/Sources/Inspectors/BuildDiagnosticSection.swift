@@ -158,12 +158,14 @@ struct BuildPipelineResultSection: View {
     }
 }
 
-/// Native `List` section listing verified user-imported SDKs, provenance, SHA-256, compiler pairing, and rollback.
+/// Native `List` section listing installed verified SDKs with rich capability/provenance badges,
+/// inspection navigation, rollback, and direct navigation to the full iOS 27 SDK Manager.
 struct BuildSDKManagerCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.locale) private var locale
 
+    let appState: RivetAppState
     let installedSDKs: [InstalledSDKRecord]
     let onRefresh: () -> Void
     let onRequestRollback: (InstalledSDKRecord) -> Void
@@ -172,6 +174,14 @@ struct BuildSDKManagerCard: View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
         Section {
+            NavigationLink {
+                SDKManagerView(appState: appState)
+            } label: {
+                Label("Manage & Download iOS 27 SDKs", systemImage: "shippingbox.and.arrow.backward")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+            }
+
             if installedSDKs.isEmpty {
                 Text("No verified external SDKs installed in Application Support/Rivet/SDKs yet.")
                     .font(.subheadline)
@@ -179,19 +189,30 @@ struct BuildSDKManagerCard: View {
             } else {
                 ForEach(installedSDKs) { sdk in
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Text("\(sdk.name) \(sdk.version)")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(palette.primaryText)
-                            Spacer(minLength: 4)
-                            InspectorBadgePill(
-                                text: sdk.isActive ? "Active" : "Inactive",
-                                tint: sdk.isActive ? palette.statusVerified : palette.secondaryText
-                            )
+                        NavigationLink {
+                            SDKDetailInspectorView(appState: appState, sdk: sdk)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(spacing: 6) {
+                                    Text(SDKDisplayFormatting.rowTitle(for: sdk))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(palette.primaryText)
+                                    Spacer(minLength: 4)
+                                    Image(systemName: "chevron.forward")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(palette.tertiaryText)
+                                        .accessibilityHidden(true)
+                                }
+                                SDKInstalledBadgeStrip(sdk: sdk, palette: palette, includeActiveState: true)
+                            }
                         }
+
                         InspectorKeyValueRow(label: "Target Triple", value: sdk.targetTriple, isTechnicalLTR: true)
-                        InspectorKeyValueRow(label: "Provenance", value: sdk.provenance)
-                        InspectorKeyValueRow(label: "Compiler Pairing", value: sdk.compilerPairing, isTechnicalLTR: true)
+                        InspectorKeyValueRow(
+                            label: "Deployment Range",
+                            value: SDKDisplayFormatting.deploymentRange(for: sdk),
+                            isTechnicalLTR: true
+                        )
                         InspectorKeyValueRow(
                             label: "SHA-256",
                             value: InspectorFormatting.shortDigest(sdk.sha256, prefixLength: 16),
@@ -201,6 +222,7 @@ struct BuildSDKManagerCard: View {
                             label: "Size",
                             value: InspectorFormatting.formatBytes(sdk.byteSize, locale: locale)
                         )
+
                         Button {
                             onRequestRollback(sdk)
                         } label: {
@@ -220,7 +242,7 @@ struct BuildSDKManagerCard: View {
         } header: {
             Text("SDK Manager (\(installedSDKs.count))")
         } footer: {
-            Text("Proprietary Apple SDKs are never bundled or redistributed inside Rivet. Import authorized SDKs with verified SHA-256 manifests; editing and static analysis continue without a compiler.")
+            Text("Proprietary Apple SDKs are never bundled or redistributed inside Rivet. Download official iOS 27 SDK chunks directly via Apple Sign-In or import from your Mac.")
         }
     }
 }

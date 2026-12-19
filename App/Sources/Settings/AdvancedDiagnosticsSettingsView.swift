@@ -23,132 +23,13 @@ struct SettingsIconBadge: View {
     }
 }
 
-/// Native Settings push destination managing Apple On-Device availability and host Keychain API keys
-/// without presenting a nested `NavigationStack` or double sheet.
+/// Native Settings push destination delegating directly to the unified multi-profile
+/// `ProvidersSettingsView` without introducing a nested `NavigationStack`.
 struct SettingsProvidersView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-
     let appState: RivetAppState
 
-    @State private var keyDraftByProvider: [ProviderID: String] = [:]
-
-    private var remoteProviders: [ProviderID] {
-        ProviderID.allCases.filter { $0 != .appleOnDevice }
-    }
-
     var body: some View {
-        let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
-        let chat = appState.chatViewModel
-
-        Form {
-            Section("Apple On-Device") {
-                switch chat.localModelStatus {
-                case .available(let description):
-                    Label(description, systemImage: "checkmark.seal.fill")
-                        .font(.body)
-                        .foregroundStyle(palette.statusVerified)
-                case .unavailable(let reason, _):
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label("On-Device Model Unavailable", systemImage: "info.circle")
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(palette.statusWarning)
-                        Text(reason)
-                            .font(.caption)
-                            .foregroundStyle(palette.secondaryText)
-                        Text("Offline analysis, build comparison, FTS5 search, checkpoints, and report export remain 100% available.")
-                            .font(.caption)
-                            .foregroundStyle(palette.tertiaryText)
-                    }
-                }
-
-                Button {
-                    chat.refreshLocalModelStatus()
-                    appState.showToast("Refreshed on-device model status")
-                } label: {
-                    Label("Refresh Local Availability", systemImage: "arrow.clockwise")
-                }
-            }
-
-            Section {
-                ForEach(remoteProviders, id: \.self) { provider in
-                    remoteProviderRow(provider: provider, chat: chat, palette: palette)
-                }
-            } header: {
-                Text("Optional Remote Providers")
-            } footer: {
-                Text("API keys are stored exclusively in the iOS Keychain and pinned to their configured host. They are never saved to UserDefaults, exported workspaces, or guest environments.")
-            }
-        }
-        .formStyle(.grouped)
-        .scrollEdgeEffectStyle(.soft, for: .all)
-        .navigationTitle("Providers & API Keys")
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            chat.refreshLocalModelStatus()
-            chat.refreshAPIKeyStatuses()
-        }
-    }
-
-    @ViewBuilder
-    private func remoteProviderRow(
-        provider: ProviderID,
-        chat: ChatViewModel,
-        palette: RivetPalette
-    ) -> some View {
-        let hasKey = chat.apiKeyStatusByProvider[provider] == true
-        let deployment = ProviderCatalog.referenceDeployments.first(where: { $0.provider == provider })
-        let draftBinding = Binding<String>(
-            get: { keyDraftByProvider[provider] ?? "" },
-            set: { keyDraftByProvider[provider] = $0 }
-        )
-        let trimmedDraft = (keyDraftByProvider[provider] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(ChatProviderDisplay.fullName(for: provider))
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(palette.primaryText)
-                Spacer(minLength: 4)
-                Text(hasKey ? "Keychain Stored" : "Not Configured")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(hasKey ? palette.statusVerified : palette.tertiaryText)
-            }
-
-            if let deployment {
-                Text(verbatim: deployment.exactModel)
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryText)
-                    .rivetTechnicalLTR()
-            }
-
-            SecureField("Paste API key for \(ChatProviderDisplay.shortName(for: provider))…", text: draftBinding)
-                .font(.subheadline)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled(true)
-
-            HStack(spacing: 8) {
-                Button("Save to Keychain") {
-                    chat.saveAPIKey(trimmedDraft, for: provider)
-                    keyDraftByProvider[provider] = ""
-                    appState.showToast("Saved \(ChatProviderDisplay.shortName(for: provider)) key")
-                }
-                .buttonStyle(.glassProminent)
-                .tint(palette.accent)
-                .controlSize(.small)
-                .disabled(trimmedDraft.isEmpty)
-
-                if hasKey {
-                    Button("Remove Key", role: .destructive) {
-                        chat.removeAPIKey(for: provider)
-                        appState.showToast("Removed \(ChatProviderDisplay.shortName(for: provider)) key")
-                    }
-                    .buttonStyle(.glass)
-                    .controlSize(.small)
-                }
-            }
-        }
-        .padding(.vertical, 4)
+        ProvidersSettingsView(appState: appState)
     }
 }
 

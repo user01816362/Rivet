@@ -144,6 +144,8 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build/DerivedData \
             -archivePath build/Rivet.xcarchive \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
             MARKETING_VERSION="$BASE_VER" \
             CURRENT_PROJECT_VERSION="$BUILD_NUM" \
             CODE_SIGNING_ALLOWED=NO \

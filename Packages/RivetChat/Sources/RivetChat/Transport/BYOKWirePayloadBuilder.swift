@@ -6,19 +6,39 @@ import RivetCore
 public struct BuiltBYOKWireRequest: Codable, Hashable, Sendable {
     public let request: BuiltProviderRequest
     public let toolNameMap: [String: String]
+    public let toolCallIDMap: [String: String]
     public let redactionCount: Int
     public let isKeylessLocal: Bool
 
     public init(
         request: BuiltProviderRequest,
         toolNameMap: [String: String],
+        toolCallIDMap: [String: String] = [:],
         redactionCount: Int,
         isKeylessLocal: Bool
     ) {
         self.request = request
         self.toolNameMap = toolNameMap
+        self.toolCallIDMap = toolCallIDMap
         self.redactionCount = redactionCount
         self.isKeylessLocal = isKeylessLocal
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case request
+        case toolNameMap
+        case toolCallIDMap
+        case redactionCount
+        case isKeylessLocal
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.request = try container.decode(BuiltProviderRequest.self, forKey: .request)
+        self.toolNameMap = try container.decode([String: String].self, forKey: .toolNameMap)
+        self.toolCallIDMap = try container.decodeIfPresent([String: String].self, forKey: .toolCallIDMap) ?? [:]
+        self.redactionCount = try container.decode(Int.self, forKey: .redactionCount)
+        self.isKeylessLocal = try container.decode(Bool.self, forKey: .isKeylessLocal)
     }
 }
 
@@ -51,35 +71,15 @@ public enum BYOKWirePayloadBuilder {
 
     // MARK: - Local / Keyless Endpoint Detection
 
-    /// Returns `true` iff `url` targets an HTTP(S) loopback host (`127.0.0.1`, `localhost`, or `[::1]`).
+    /// Returns `true` iff `url` targets an HTTP(S) loopback host (`127.0.0.0/8`, `localhost`, or `[::1]`).
     public static func isLoopbackEndpoint(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let rawHost = url.host?.lowercased(),
-              !rawHost.isEmpty else {
-            return false
-        }
-        let host = stripIPv6Brackets(rawHost)
-        return host == "localhost" || host == "127.0.0.1" || host == "::1"
+        EndpointURLValidator.isLoopback(url)
     }
 
     /// Returns `true` for keyless local model servers (Ollama, LM Studio, vLLM) on loopback,
-    /// RFC1918 private IPv4 ranges (`10/8`, `172.16/12`, `192.168/16`), or mDNS `.local` hosts.
+    /// RFC1918 private IPv4 ranges (`10/8`, `172.16/12`, `192.168/16`), link-local `169.254/16`, or mDNS `.local` hosts.
     public static func isKeylessLocalEndpoint(_ url: URL) -> Bool {
-        if isLoopbackEndpoint(url) {
-            return true
-        }
-        guard let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let rawHost = url.host?.lowercased(),
-              !rawHost.isEmpty else {
-            return false
-        }
-        let host = stripIPv6Brackets(rawHost)
-        if host.hasSuffix(".local") && host.count > 6 && !host.contains("..") {
-            return true
-        }
-        return isRFC1918IPv4(host)
+        EndpointURLValidator.isLocalNetworkEndpoint(url)
     }
 
     // MARK: - OpenAI Strict Nullable Parameter Normalization
@@ -164,13 +164,15 @@ public enum BYOKWirePayloadBuilder {
 
     // MARK: - Complete Wire Request Builder
 
-    /// Builds a redacted, tool-name-encoded, orphan-safe HTTP streaming request for OpenAI Responses,
-    /// OpenAI Chat Completions (including Ollama / LM Studio), Anthropic Messages, or Gemini SSE.
+    /// Builds a redacted, normalized, tool-name-encoded, orphan-safe HTTP streaming request for
+    /// OpenAI Responses, OpenAI Chat Completions (including Ollama / LM Studio), Anthropic Messages,
+    /// Gemini SSE, and AWS Bedrock ConverseStream (Bearer or SigV4).
     public static func buildWireRequest(
         payload: OutgoingContextPayload,
         deployment: ModelDeploymentRecord,
         apiKey: String?,
-        options: ProviderRequestOptions = ProviderRequestOptions()
+        options: ProviderRequestOptions = ProviderRequestOptions(),
+        awsCredentials: AWSSigV4Credentials? = nil
     ) throws -> BuiltBYOKWireRequest {
         if case .overflowRequiresUserAction(let est, let limit, let suggestion) = payload.status {
             throw RivetChatError.contextOverflowRequiresAction(
@@ -186,25 +188,30 @@ public enum BYOKWirePayloadBuilder {
             throw RivetChatError.missingEndpoint(provider: deployment.provider)
         }
 
+        try EndpointURLValidator.validate(baseURL)
         let isKeylessLocal = isKeylessLocalEndpoint(baseURL)
         let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveKey = (trimmedKey?.isEmpty == false) ? trimmedKey : nil
+        let usesSigV4 = (deployment.streamingProtocol == .bedrockConverseEventStream && awsCredentials != nil)
 
-        if effectiveKey != nil {
-            guard RedirectCredentialPolicy.isSecureOrLoopback(baseURL) else {
-                throw RivetChatError.insecureEndpointScheme(url: baseURL.absoluteString)
-            }
-        } else if !isKeylessLocal {
+        if effectiveKey == nil && !usesSigV4 && !isKeylessLocal && options.authMode != .none {
             throw RivetChatError.missingAPIKey(
                 provider: deployment.provider,
                 host: baseURL.host?.lowercased() ?? "<unknown>"
             )
         }
 
+        let isMistral = options.isMistralTarget
+            || PreFlightMessageNormalizer.isMistralTarget(
+                preset: nil,
+                modelID: deployment.exactModel,
+                endpointURL: baseURL
+            )
         let shouldRedact = !deployment.isLocal && !isKeylessLocal
-        let (preparedPayload, redactionCount, messageToolMap) = preparePayload(
+        let (preparedPayload, redactionCount, messageToolMap, callIDMap) = preparePayload(
             payload,
-            redactSecrets: shouldRedact
+            redactSecrets: shouldRedact,
+            isMistralTarget: isMistral
         )
         let (encodedSchemas, schemaToolMap) = BYOKToolSchemaNormalizer.encodeToolSchemas(
             options.toolSchemasJSON,
@@ -221,13 +228,18 @@ public enum BYOKWirePayloadBuilder {
             anthropicThinking: options.anthropicThinking,
             geminiThinking: options.geminiThinking,
             uploadConfirmed: options.uploadConfirmed,
-            toolSchemasJSON: encodedSchemas
+            toolSchemasJSON: encodedSchemas,
+            anthropicPromptCaching: options.anthropicPromptCaching,
+            authMode: usesSigV4 ? .awsSigV4 : options.authMode,
+            customAuthHeaderName: options.customAuthHeaderName,
+            extraHeaders: options.extraHeaders,
+            isMistralTarget: isMistral
         )
 
         var built = try ProviderRequestBuilder.buildRequest(
             payload: preparedPayload,
             deployment: deployment,
-            apiKey: effectiveKey,
+            apiKey: usesSigV4 ? nil : effectiveKey,
             options: wireOptions
         )
 
@@ -237,11 +249,14 @@ public enum BYOKWirePayloadBuilder {
                 encodedToolSchemas: encodedSchemas,
                 supportsTools: deployment.supportsTools
             )
+        } else if deployment.streamingProtocol == .bedrockConverseEventStream {
+            built = try finalizeBedrockConverseRequest(built, awsCredentials: awsCredentials)
         }
 
         return BuiltBYOKWireRequest(
             request: built,
             toolNameMap: toolNameMap,
+            toolCallIDMap: callIDMap,
             redactionCount: redactionCount,
             isKeylessLocal: isKeylessLocal
         )
@@ -249,10 +264,55 @@ public enum BYOKWirePayloadBuilder {
 
     // MARK: - Private Helpers
 
+    private static func finalizeBedrockConverseRequest(
+        _ built: BuiltProviderRequest,
+        awsCredentials: AWSSigV4Credentials?
+    ) throws -> BuiltProviderRequest {
+        var bodyData = built.bodyJSON
+        // AWS Bedrock `/model/{modelId}/converse-stream` puts `modelId` in the URL path
+        // and rejects extraneous top-level `modelId` in the JSON body.
+        if built.url.path.contains("/model/"),
+           var bodyObj = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any],
+           bodyObj.removeValue(forKey: "modelId") != nil {
+            bodyData = try JSONSerialization.data(withJSONObject: bodyObj, options: [.sortedKeys])
+        }
+
+        var headers = built.headers
+        headers["Accept"] = "application/vnd.amazon.eventstream"
+
+        if let awsCredentials {
+            let region = try ProviderEndpointURLBuilder.validateAWSRegion(built.deployment.region ?? "us-east-1")
+            var req = URLRequest(url: built.url)
+            req.httpMethod = built.httpMethod
+            let signed = try AWSSigV4Signer.sign(
+                request: &req,
+                wirePercentEncodedPath: URLComponents(url: built.url, resolvingAgainstBaseURL: false)?.percentEncodedPath,
+                body: bodyData,
+                region: region,
+                service: "bedrock",
+                credentials: awsCredentials
+            )
+            for (k, v) in signed {
+                headers[k] = v
+            }
+        }
+
+        return BuiltProviderRequest(
+            url: built.url,
+            httpMethod: built.httpMethod,
+            headers: headers,
+            bodyJSON: bodyData,
+            mappedEffort: built.mappedEffort,
+            deployment: built.deployment,
+            preservedOpaqueItemCount: built.preservedOpaqueItemCount
+        )
+    }
+
     private static func preparePayload(
         _ payload: OutgoingContextPayload,
-        redactSecrets: Bool
-    ) -> (payload: OutgoingContextPayload, redactionCount: Int, toolMap: [String: String]) {
+        redactSecrets: Bool,
+        isMistralTarget: Bool
+    ) -> (payload: OutgoingContextPayload, redactionCount: Int, toolMap: [String: String], callIDMap: [String: String]) {
         var totalRedactions = 0
         func sanitize(_ text: String) -> String {
             guard redactSecrets else { return text }
@@ -261,10 +321,13 @@ public enum BYOKWirePayloadBuilder {
             return result.redacted
         }
 
-        let flattened = flattenOrphanToolTurns(payload.messages)
+        let normalized = PreFlightMessageNormalizer.normalize(
+            payload.messages,
+            isMistralTarget: isMistralTarget
+        )
         var toolMap: [String: String] = [:]
 
-        let sanitizedMessages: [OutgoingContextMessage] = flattened.map { msg in
+        let sanitizedMessages: [OutgoingContextMessage] = normalized.messages.map { msg in
             let encodedCalls = msg.toolCalls.map { call -> ToolCallRecord in
                 let wire = encodeToolName(call.name)
                 toolMap[wire] = call.name
@@ -310,30 +373,6 @@ public enum BYOKWirePayloadBuilder {
             invalidatedAuthorizationIDs: payload.invalidatedAuthorizationIDs,
             sideEffectsRetried: payload.sideEffectsRetried
         )
-        return (updated, totalRedactions, toolMap)
-    }
-
-    private static func stripIPv6Brackets(_ host: String) -> String {
-        if host.hasPrefix("[") && host.hasSuffix("]") && host.count >= 2 {
-            return String(host.dropFirst().dropLast())
-        }
-        return host
-    }
-
-    private static func isRFC1918IPv4(_ host: String) -> Bool {
-        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return false }
-        var octets: [Int] = []
-        octets.reserveCapacity(4)
-        for part in parts {
-            guard !part.isEmpty, part.allSatisfy(\.isASCII), let value = Int(part), (0...255).contains(value) else {
-                return false
-            }
-            octets.append(value)
-        }
-        if octets[0] == 10 { return true }
-        if octets[0] == 172 && (16...31).contains(octets[1]) { return true }
-        if octets[0] == 192 && octets[1] == 168 { return true }
-        return false
+        return (updated, totalRedactions, toolMap, normalized.toolCallIDMap)
     }
 }

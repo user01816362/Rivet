@@ -46,6 +46,8 @@ extension DeterministicToolExecutor {
             return try handlePatchApplyScratch(arguments: arguments, context: context)
         case "workbench.patch_restore":
             return try handlePatchRestore(arguments: arguments, context: context)
+        case "workbench.arm64_patch_preset":
+            return try handleWorkbenchARM64PatchPreset(arguments: arguments, context: context)
         case "workbench.sdk_list":
             return try handleSDKList(context: context)
         case "workbench.sdk_install":

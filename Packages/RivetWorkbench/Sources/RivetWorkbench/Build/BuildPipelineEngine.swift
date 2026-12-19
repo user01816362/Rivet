@@ -260,16 +260,38 @@ public enum BuildPipelineEngine {
         return p.contains("linux") || t.contains("linux") || n.contains("linux") || n.hasSuffix(".so")
     }
 
+    private static func isIOSDeviceSDK(_ sdk: InstalledSDKRecord) -> Bool {
+        guard !isLinuxSDK(sdk) else { return false }
+        let combined = [sdk.platform, sdk.canonicalName, sdk.name, sdk.targetTriple]
+            .joined(separator: " ")
+            .lowercased()
+        let forbidden = ["simulator", "macosx", "watchos", "appletvos", "xros", "driverkit"]
+        if forbidden.contains(where: { combined.contains($0) }) {
+            return false
+        }
+        return combined.contains("iphoneos") || combined.contains("ios")
+    }
+
     private static func findMatchingActiveSDK(
         for spec: BuildConfigurationSpec,
         in sdks: [InstalledSDKRecord]
     ) -> InstalledSDKRecord? {
-        sdks.first { sdk in
+        if let exact = sdks.first(where: { sdk in
             guard sdk.isActive else { return false }
             let nameMatch = sdk.name.caseInsensitiveCompare(spec.sdkName) == .orderedSame
+            let canonicalMatch = sdk.canonicalName.caseInsensitiveCompare(spec.sdkName) == .orderedSame
             let tripleMatch = sdk.targetTriple.caseInsensitiveCompare(spec.targetTriple) == .orderedSame
-            return nameMatch || tripleMatch
+            return nameMatch || canonicalMatch || tripleMatch
+        }) {
+            return exact
         }
+
+        if isAppleTarget(spec) && !isLinuxTarget(spec) {
+            return sdks.first { sdk in
+                sdk.isActive && isIOSDeviceSDK(sdk)
+            }
+        }
+        return nil
     }
 
     private static func parseSingleDiagnosticLine(_ line: String, sequence: Int) -> CompilerDiagnostic? {

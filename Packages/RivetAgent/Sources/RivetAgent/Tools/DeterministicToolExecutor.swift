@@ -250,6 +250,10 @@ public struct DeterministicToolExecutor: Sendable {
         switch tool.domain {
         case "meta", "app":
             return try await dispatchMetaAndApp(tool: tool, arguments: arguments, context: context)
+        case "agent":
+            return try await dispatchAgent(tool: tool, arguments: arguments, context: context)
+        case "docs":
+            return try await dispatchDocs(tool: tool, arguments: arguments, context: context)
         case "project":
             return try await dispatchProject(tool: tool, arguments: arguments, context: context)
         case "artifact", "analysis":

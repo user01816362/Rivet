@@ -4,7 +4,8 @@ import RivetCore
 /// Transactional SDK discovery and atomic staging installer.
 /// Validates manifests, SHA-256 digests, and post-staging symlink safety; retains the previous
 /// working SDK and metadata in `.previous` across atomic swaps; rolls back cleanly on any failure;
-/// and explicitly refuses bundling or redistributing proprietary Apple SDKs.
+/// rebases stored paths across iOS container UUID rotations; and explicitly refuses bundling or
+/// redistributing proprietary Apple SDKs.
 public struct SDKManager: Sendable {
     public let sdksRootURL: URL
 
@@ -12,21 +13,31 @@ public struct SDKManager: Sendable {
         self.sdksRootURL = sdksRootURL
     }
 
-    /// Discovers verified installed SDK records whose installation paths remain strictly
-    /// inside `sdksRootURL` and still exist on disk.
+    /// Discovers verified installed SDK records, rebasing `installedPath` from
+    /// `installedRelativeFolder` against `sdksRootURL` so installs survive iOS container UUID rotation.
     public func discoverInstalledSDKs() throws -> [InstalledSDKRecord] {
         guard FileManager.default.fileExists(atPath: registryURL.path) else {
             return []
         }
         let records = try SDKValidationHelper.loadRegistry(at: registryURL)
-        let verified = records.filter { record in
-            guard SDKValidationHelper.isValidSDKID(record.id) else { return false }
-            let candidateURL = URL(fileURLWithPath: record.installedPath)
-            guard (try? SafePath.validateInsideRoot(candidateURL, root: sdksRootURL)) != nil else {
-                return false
+        var verified: [InstalledSDKRecord] = []
+        verified.reserveCapacity(records.count)
+
+        for record in records {
+            guard SDKValidationHelper.isValidSDKID(record.id) else { continue }
+            let relativeFolder = record.installedRelativeFolder.isEmpty ? record.id : record.installedRelativeFolder
+            guard let rebasedURL = try? SafePath.resolve(relativePath: relativeFolder, inside: sdksRootURL),
+                  (try? SafePath.validateInsideRoot(rebasedURL, root: sdksRootURL)) != nil,
+                  FileManager.default.fileExists(atPath: rebasedURL.path) else {
+                continue
             }
-            return FileManager.default.fileExists(atPath: candidateURL.path)
+            if rebasedURL.path != record.installedPath {
+                verified.append(record.withRebasedInstalledPath(rebasedURL.path))
+            } else {
+                verified.append(record)
+            }
         }
+
         return verified.sorted { lhs, rhs in
             if lhs.name != rhs.name { return lhs.name < rhs.name }
             if lhs.version != rhs.version { return lhs.version < rhs.version }
@@ -119,10 +130,30 @@ public struct SDKManager: Sendable {
         let installedRecord = try atomicSwapWithRetention(
             stagingURL: stagingURL,
             activeURL: activeURL,
-            manifest: manifest,
-            verifiedSHA256: computedSHA256,
+            slotID: manifest.id,
+            deactivateOthers: false,
             stagingConsumed: &stagingConsumed,
-            onPhaseChange: onPhaseChange
+            onPhaseChange: onPhaseChange,
+            makeRecord: { finalURL, measurement in
+                InstalledSDKRecord(
+                    id: manifest.id,
+                    name: manifest.name,
+                    platform: manifest.platform,
+                    version: manifest.version,
+                    targetTriple: manifest.targetTriple,
+                    minimumOS: manifest.minimumOS,
+                    provenance: manifest.provenance,
+                    sha256: computedSHA256,
+                    installedPath: finalURL.path,
+                    byteSize: measurement.logicalBytes,
+                    compilerPairing: manifest.compilerPairing,
+                    installedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)),
+                    isActive: true,
+                    installedRelativeFolder: manifest.id,
+                    canonicalName: manifest.name.lowercased(),
+                    sourceKind: isDirectorySource ? .localFolder : .localArchive
+                )
+            }
         )
 
         onPhaseChange?(.installed)
@@ -147,10 +178,10 @@ public struct SDKManager: Sendable {
             return nil
         }
 
-        // Decode and verify rollback metadata BEFORE mutating disk so registry.json can never drift.
         let restoredRecord: InstalledSDKRecord
         do {
             restoredRecord = try SDKValidationHelper.decodeRecordMetadata(at: previousMetaURL)
+                .withRebasedInstalledPath(activeURL.path)
         } catch {
             throw RivetWorkbenchError.sdkInstallFailed(
                 stage: "sdk-rollback",
@@ -197,32 +228,100 @@ public struct SDKManager: Sendable {
         }
     }
 
-    // MARK: - Private Helpers
+    // MARK: - Internal Shared Helpers
 
-    private var registryURL: URL {
+    internal var registryURL: URL {
         sdksRootURL.appendingPathComponent("registry.json", isDirectory: false)
     }
 
-    private func atomicSwapWithRetention(
+    /// Commits a parsed, verified SDK directory atomically into `sdksRootURL`, preserving any
+    /// previous version of the same slot in `.previous` and updating `registry.json`.
+    internal func installPreparedSDKDirectory(
+        from sdkRootURL: URL,
+        metadata: SDKParsedMetadata,
+        provenance: String,
+        sourceKind: SDKImportSourceKind,
+        sourceArchiveSHA256: String?,
+        tbdNormalizedForArm64: Bool
+    ) throws -> InstalledSDKRecord {
+        try FileManager.default.createDirectory(at: sdksRootURL, withIntermediateDirectories: true)
+        try SDKValidationHelper.verifyStagedSafety(at: sdkRootURL, expectsDirectory: true)
+
+        let rawID = SafePath.sanitizedSlug(metadata.canonicalName, fallback: "iphoneos-\(metadata.version)")
+        let slotID = SDKValidationHelper.isValidSDKID(rawID) ? rawID : "iphoneos-\(UUID().uuidString.prefix(8).lowercased())"
+
+        let commitStagingName = ".commit-\(UUID().uuidString.lowercased())"
+        let commitStagingURL = try SafePath.resolve(relativePath: commitStagingName, inside: sdksRootURL)
+        let activeURL = try SafePath.resolve(relativePath: slotID, inside: sdksRootURL)
+
+        var stagingConsumed = false
+        defer {
+            if !stagingConsumed, FileManager.default.fileExists(atPath: commitStagingURL.path) {
+                try? FileManager.default.removeItem(at: commitStagingURL)
+            }
+        }
+
+        _ = try APFSStorageHelper.cloneOrCopy(from: sdkRootURL, to: commitStagingURL)
+        try SDKValidationHelper.verifyStagedSafety(at: commitStagingURL, expectsDirectory: true)
+        let treeSHA256 = try StreamingHasher.sha256Hex(ofDirectoryAt: commitStagingURL)
+
+        return try atomicSwapWithRetention(
+            stagingURL: commitStagingURL,
+            activeURL: activeURL,
+            slotID: slotID,
+            deactivateOthers: true,
+            stagingConsumed: &stagingConsumed,
+            onPhaseChange: nil,
+            makeRecord: { finalURL, measurement in
+                InstalledSDKRecord(
+                    id: slotID,
+                    name: metadata.displayName,
+                    platform: metadata.platform,
+                    version: metadata.version,
+                    targetTriple: "arm64-apple-ios\(metadata.version)",
+                    minimumOS: metadata.minimumOS,
+                    provenance: provenance,
+                    sha256: treeSHA256,
+                    installedPath: finalURL.path,
+                    byteSize: measurement.logicalBytes,
+                    compilerPairing: "Swift 6 / Apple Clang (iOS \(metadata.version))",
+                    installedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)),
+                    isActive: true,
+                    installedRelativeFolder: slotID,
+                    canonicalName: metadata.canonicalName,
+                    productBuildVersion: metadata.productBuildVersion,
+                    validDeploymentTargets: metadata.validDeploymentTargets,
+                    hasSwiftTesting: metadata.hasSwiftTesting,
+                    frameworkCount: metadata.frameworkCount,
+                    tbdNormalizedForArm64: tbdNormalizedForArm64,
+                    sourceKind: sourceKind,
+                    sourceArchiveSHA256: sourceArchiveSHA256
+                )
+            }
+        )
+    }
+
+    internal func atomicSwapWithRetention(
         stagingURL: URL,
         activeURL: URL,
-        manifest: SDKManifestInput,
-        verifiedSHA256: String,
+        slotID: String,
+        deactivateOthers: Bool,
         stagingConsumed: inout Bool,
-        onPhaseChange: (@Sendable (SDKStagePhase) -> Void)?
+        onPhaseChange: (@Sendable (SDKStagePhase) -> Void)?,
+        makeRecord: (URL, StorageMeasurement) -> InstalledSDKRecord
     ) throws -> InstalledSDKRecord {
         let fm = FileManager.default
         let previousRoot = try SafePath.resolve(relativePath: ".previous", inside: sdksRootURL)
         try fm.createDirectory(at: previousRoot, withIntermediateDirectories: true)
 
-        let previousSlotURL = try SafePath.resolve(relativePath: manifest.id, inside: previousRoot)
-        let previousMetaURL = try SafePath.resolve(relativePath: "\(manifest.id).json", inside: previousRoot)
+        let previousSlotURL = try SafePath.resolve(relativePath: slotID, inside: previousRoot)
+        let previousMetaURL = try SafePath.resolve(relativePath: "\(slotID).json", inside: previousRoot)
         let opID = UUID().uuidString.lowercased()
         let olderPreviousTemp = try SafePath.resolve(relativePath: ".old-prev-\(opID)", inside: previousRoot)
         let olderMetaTemp = try SafePath.resolve(relativePath: ".old-meta-\(opID).json", inside: previousRoot)
 
         var existingRegistry = (try? SDKValidationHelper.loadRegistry(at: registryURL)) ?? []
-        let previousRecord = existingRegistry.first { $0.id == manifest.id }
+        let previousRecord = existingRegistry.first { $0.id == slotID }
         let hadActive = fm.fileExists(atPath: activeURL.path)
         var movedActiveToPrevious = false
         var stashedOlderPrevious = false
@@ -266,23 +365,16 @@ public struct SDKManager: Sendable {
             }
 
             let measurement = APFSStorageHelper.measureDirectory(at: activeURL)
-            let newRecord = InstalledSDKRecord(
-                id: manifest.id,
-                name: manifest.name,
-                platform: manifest.platform,
-                version: manifest.version,
-                targetTriple: manifest.targetTriple,
-                minimumOS: manifest.minimumOS,
-                provenance: manifest.provenance,
-                sha256: verifiedSHA256,
-                installedPath: activeURL.path,
-                byteSize: measurement.logicalBytes,
-                compilerPairing: manifest.compilerPairing,
-                installedAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)),
-                isActive: true
-            )
+            let newRecord = makeRecord(activeURL, measurement)
 
-            existingRegistry.removeAll { $0.id == manifest.id }
+            existingRegistry.removeAll { $0.id == slotID }
+            if deactivateOthers {
+                existingRegistry = existingRegistry.map { item in
+                    var copy = item
+                    copy.isActive = false
+                    return copy
+                }
+            }
             existingRegistry.append(newRecord)
             try SDKValidationHelper.saveRegistry(existingRegistry, to: registryURL)
             return newRecord

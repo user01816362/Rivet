@@ -147,7 +147,8 @@ public actor TerminalSessionManager {
             currentWorkingDirectory: cwdBefore,
             projectID: managed.session.projectID,
             activeBackend: managed.session.activeBackend,
-            sanitizedCustomEnvironment: managed.sanitizedCustomEnvironment
+            sanitizedCustomEnvironment: managed.sanitizedCustomEnvironment,
+            commandHistory: managed.session.commandHistory
         )
 
         let task = Task<WorkspaceStageOutcome, Error> {

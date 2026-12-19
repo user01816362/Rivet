@@ -177,8 +177,8 @@ struct RetainedContextSheet: View {
     }
 }
 
-/// Manages host Keychain API credentials per remote provider and displays live Apple On-Device
-/// Foundation Models availability plus verified deployment metadata.
+/// Modal sheet wrapper presenting the unified multi-profile `ProvidersSettingsView` inside a
+/// native `NavigationStack` with an iOS 27 close button.
 struct ProviderSetupSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -186,185 +186,19 @@ struct ProviderSetupSheet: View {
 
     let appState: RivetAppState
 
-    @State private var keyDraftByProvider: [ProviderID: String] = [:]
-
-    private var remoteProviders: [ProviderID] {
-        ProviderID.allCases.filter { $0 != .appleOnDevice }
-    }
-
     var body: some View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
-        let chat = appState.chatViewModel
 
         NavigationStack {
-            Form {
-                appleOnDeviceSection(chat: chat, palette: palette)
-
-                Section {
-                    ForEach(remoteProviders, id: \.self) { provider in
-                        remoteProviderRow(provider: provider, chat: chat, palette: palette)
-                    }
-                } header: {
-                    Text("Optional Remote Providers (Host Keychain)")
-                } footer: {
-                    Text("API keys are stored exclusively in the iOS Keychain and pinned to their configured host. They are never saved to UserDefaults, exported workspaces, or guest environments.")
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("Model Providers")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(role: .close) {
-                        dismiss()
+            ProvidersSettingsView(appState: appState)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(role: .close) {
+                            dismiss()
+                        }
                     }
                 }
-            }
-            .onAppear {
-                chat.refreshLocalModelStatus()
-                chat.refreshAPIKeyStatuses()
-            }
         }
         .tint(palette.accent)
-    }
-
-    @ViewBuilder
-    private func appleOnDeviceSection(chat: ChatViewModel, palette: RivetPalette) -> some View {
-        Section {
-            switch chat.localModelStatus {
-            case .available(let description):
-                Label {
-                    Text(description)
-                        .font(.subheadline)
-                        .foregroundStyle(palette.primaryText)
-                } icon: {
-                    Image(systemName: "checkmark.seal.fill")
-                        .foregroundStyle(palette.statusVerified)
-                }
-            case .unavailable(let reason, _):
-                VStack(alignment: .leading, spacing: 4) {
-                    Label {
-                        Text("On-Device Model Unavailable")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(palette.primaryText)
-                    } icon: {
-                        Image(systemName: "info.circle.fill")
-                            .foregroundStyle(palette.statusWarning)
-                    }
-                    Text(reason)
-                        .font(.caption)
-                        .foregroundStyle(palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("Deterministic offline analysis, build comparison, FTS5 search, checkpoints, and report export remain 100% available.")
-                        .font(.caption)
-                        .foregroundStyle(palette.tertiaryText)
-                }
-                .padding(.vertical, 2)
-            }
-
-            Button {
-                chat.refreshLocalModelStatus()
-                appState.showToast("Refreshed local model status", systemImage: "arrow.clockwise")
-            } label: {
-                Label {
-                    Text("Refresh Local Availability")
-                        .foregroundStyle(palette.primaryText)
-                } icon: {
-                    Image(systemName: "arrow.clockwise")
-                        .foregroundStyle(.blue)
-                }
-            }
-        } header: {
-            Text("Apple On-Device")
-        }
-    }
-
-    @ViewBuilder
-    private func remoteProviderRow(
-        provider: ProviderID,
-        chat: ChatViewModel,
-        palette: RivetPalette
-    ) -> some View {
-        let hasKey = chat.apiKeyStatusByProvider[provider] == true
-        let deployment = ProviderCatalog.referenceDeployments.first(where: { $0.provider == provider })
-        let draftBinding = Binding<String>(
-            get: { keyDraftByProvider[provider] ?? "" },
-            set: { keyDraftByProvider[provider] = $0 }
-        )
-
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: hasKey ? "key.fill" : "key")
-                    .font(.subheadline)
-                    .foregroundStyle(hasKey ? palette.statusVerified : palette.tertiaryText)
-                    .accessibilityHidden(true)
-
-                Text(ChatProviderDisplay.fullName(for: provider))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.primaryText)
-
-                Spacer(minLength: 4)
-
-                Text(hasKey ? "Keychain Stored" : "Not Configured")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(hasKey ? palette.statusVerified : palette.tertiaryText)
-            }
-
-            if let deployment {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: deployment.exactModel)
-                        .font(.caption)
-                        .foregroundStyle(palette.secondaryText)
-                        .rivetTechnicalLTR()
-                    Text("Verified \(deployment.lastVerifiedDate) · \(deployment.integrationVerified ? "Integration Verified" : "Pending Verification")")
-                        .font(.caption2)
-                        .foregroundStyle(palette.tertiaryText)
-                }
-            }
-
-            SecureField("Paste API key for \(ChatProviderDisplay.shortName(for: provider))…", text: draftBinding)
-                .font(.footnote)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled(true)
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    credentialButtons(provider: provider, hasKey: hasKey, chat: chat, palette: palette)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    credentialButtons(provider: provider, hasKey: hasKey, chat: chat, palette: palette)
-                }
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    @ViewBuilder
-    private func credentialButtons(
-        provider: ProviderID,
-        hasKey: Bool,
-        chat: ChatViewModel,
-        palette: RivetPalette
-    ) -> some View {
-        let draft = (keyDraftByProvider[provider] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-
-        Button("Save to Keychain") {
-            chat.saveAPIKey(draft, for: provider)
-            keyDraftByProvider[provider] = ""
-            appState.showToast("Saved \(ChatProviderDisplay.shortName(for: provider)) key", systemImage: "key.fill")
-        }
-        .buttonStyle(.glassProminent)
-        .tint(palette.accent)
-        .controlSize(.small)
-        .disabled(draft.isEmpty)
-
-        if hasKey {
-            Button("Remove Key", role: .destructive) {
-                chat.removeAPIKey(for: provider)
-                appState.showToast("Removed \(ChatProviderDisplay.shortName(for: provider)) key", systemImage: "trash")
-            }
-            .buttonStyle(.glass)
-            .controlSize(.small)
-        }
     }
 }

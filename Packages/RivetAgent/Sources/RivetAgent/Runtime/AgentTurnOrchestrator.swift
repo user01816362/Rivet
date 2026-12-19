@@ -15,40 +15,69 @@ public struct AgentTurnOrchestrator: Sendable {
         Bool
     ) throws -> AsyncThrowingStream<StreamProtocolEvent, Error>
 
-    public static let hardMaxToolTurns = 6
+    public static let defaultMaxToolTurns = 25
+    public static let hardMaxToolTurns = 100
 
     public let executor: DeterministicToolExecutor
     public let contextEngine: ContextBudgetEngine
+    public let maxToolTurns: Int
+    public let drainQueuedSteers: (@Sendable () async -> [String])?
+    public let requestClarification: (@Sendable (AgentClarificationRequest) async -> AgentClarificationResponse)?
+    public let maxStreamRetries: Int
+    public let retryBaseDelaySeconds: Double
     let localAvailabilityProbe: @Sendable () -> LocalModelAvailabilityStatus
     let streamFactory: BYOKStreamFactory
 
     public init(
         executor: DeterministicToolExecutor = DeterministicToolExecutor(),
         contextEngine: ContextBudgetEngine = ContextBudgetEngine(),
+        maxToolTurns: Int = AgentTurnOrchestrator.defaultMaxToolTurns,
         localAvailabilityProbe: @escaping @Sendable () -> LocalModelAvailabilityStatus = AppleOnDeviceAvailability.currentStatus,
-        streamFactory: BYOKStreamFactory? = nil
+        streamFactory: BYOKStreamFactory? = nil,
+        drainQueuedSteers: (@Sendable () async -> [String])? = nil,
+        requestClarification: (@Sendable (AgentClarificationRequest) async -> AgentClarificationResponse)? = nil,
+        maxStreamRetries: Int = 2,
+        retryBaseDelaySeconds: Double = 1.0
     ) {
         self.executor = executor
         self.contextEngine = contextEngine
+        self.maxToolTurns = max(1, min(Self.hardMaxToolTurns, maxToolTurns))
         self.localAvailabilityProbe = localAvailabilityProbe
         self.streamFactory = streamFactory ?? { payload, deployment, apiKey, options, networkOptOut in
             let client = BYOKStreamingClient(networkOptOut: networkOptOut)
             return try client.stream(payload: payload, deployment: deployment, apiKey: apiKey, options: options)
         }
+        self.drainQueuedSteers = drainQueuedSteers
+        self.requestClarification = requestClarification
+        self.maxStreamRetries = max(0, min(5, maxStreamRetries))
+        self.retryBaseDelaySeconds = retryBaseDelaySeconds.isFinite ? max(0, min(30, retryBaseDelaySeconds)) : 1.0
     }
 
     /// Executes a complete user turn with Store 3 context budgeting, policy-gated tool execution,
-    /// approval delegation, taint propagation, and max-6-turn multi-turn tool looping.
+    /// approval delegation, taint propagation, mid-run steering, interactive clarification pauses,
+    /// live write previews, and configurable multi-turn tool looping (default 25, clamped 1...100).
     public func runTurn(
         request: AgentTurnRequest,
         context: ToolExecutionContext,
         cancellation: AgentTurnCancellationController = AgentTurnCancellationController(),
+        drainQueuedSteers: (@Sendable () async -> [String])? = nil,
+        requestClarification: (@Sendable (AgentClarificationRequest) async -> AgentClarificationResponse)? = nil,
         onUpdate: (@Sendable (AgentTurnStreamUpdate) -> Void)? = nil
     ) async -> AgentTurnResult {
+        let effectiveDrainSteers = drainQueuedSteers ?? self.drainQueuedSteers
+        let rawClarification = requestClarification ?? self.requestClarification ?? context.requestClarification
+        let instrumentedClarification: (@Sendable (AgentClarificationRequest) async -> AgentClarificationResponse)? = rawClarification.map { handler in
+            { clarificationRequest in
+                onUpdate?(.clarificationRequested(clarificationRequest))
+                return await handler(clarificationRequest)
+            }
+        }
+        let effectiveContext = context.with(requestClarification: instrumentedClarification)
+
         if !request.aiEnabled {
             return await runOfflineDeterministicTurn(
                 request: request,
-                context: context,
+                context: effectiveContext,
                 cancellation: cancellation,
                 onUpdate: onUpdate
             )
@@ -57,7 +86,7 @@ public struct AgentTurnOrchestrator: Sendable {
         if request.deployment.provider == .appleOnDevice {
             return await runAppleOnDeviceTurn(
                 request: request,
-                context: context,
+                context: effectiveContext,
                 cancellation: cancellation,
                 onUpdate: onUpdate
             )
@@ -65,8 +94,9 @@ public struct AgentTurnOrchestrator: Sendable {
 
         return await runBYOKMultiTurn(
             request: request,
-            context: context,
+            context: effectiveContext,
             cancellation: cancellation,
+            drainQueuedSteers: effectiveDrainSteers,
             onUpdate: onUpdate
         )
     }

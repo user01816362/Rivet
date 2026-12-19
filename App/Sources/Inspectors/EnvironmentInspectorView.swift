@@ -3,7 +3,8 @@ import RivetDesignSystem
 import RivetEnvironment
 import SwiftUI
 
-/// Environment planner, retention policy controller, verified ARM64 Linux catalog,
+/// Environment planner, execution methods overview (Native iOS RE CLI, Remote SSH PTY,
+/// ARM64 Linux Rootfs), retention policy controller, verified ARM64 Linux catalog,
 /// and crash-recoverable lease/cleanup workbench built on native `List(.insetGrouped)`.
 struct EnvironmentInspectorView: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -15,12 +16,14 @@ struct EnvironmentInspectorView: View {
     @State private var retentionSelection: Int = 0
     @State private var keepUntilDate: Date = Date().addingTimeInterval(7 * 86_400)
     @State private var leaseToCleanup: EnvironmentLeaseRecord? = nil
+    @State private var isSSHProfilesPresented: Bool = false
 
     init(appState: RivetAppState) {
         self.appState = appState
     }
 
     private var inspector: InspectorViewModel { appState.inspectorViewModel }
+    private var runtime: TerminalRuntimeController { appState.terminalRuntime }
 
     private let requirementLabels: [(id: Int, title: String)] = [
         (0, "Static Metadata"),
@@ -33,10 +36,11 @@ struct EnvironmentInspectorView: View {
         let palette = RivetPalette.resolved(colorScheme: colorScheme, contrast: contrast)
 
         List {
+            executionMethodsSection(palette: palette)
             plannerSection(palette: palette)
             retentionControlsSection(palette: palette)
 
-            if let status = inspector.lastStatusMessage, !status.isEmpty {
+            if let status = inspector.lastStatusMessage ?? runtime.lastStatusMessage, !status.isEmpty {
                 Section {
                     Label(status, systemImage: "checkmark.circle.fill")
                         .font(.footnote)
@@ -44,7 +48,7 @@ struct EnvironmentInspectorView: View {
                 }
             }
 
-            if let error = inspector.lastError, !error.isEmpty {
+            if let error = inspector.lastError ?? runtime.lastError, !error.isEmpty {
                 Section {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote)
@@ -52,7 +56,10 @@ struct EnvironmentInspectorView: View {
                 }
             }
 
-            EnvironmentCatalogAndLeasesSection(inspector: inspector) { lease in
+            EnvironmentCatalogAndLeasesSection(
+                inspector: inspector,
+                terminalRuntime: runtime
+            ) { lease in
                 leaseToCleanup = lease
             }
         }
@@ -72,9 +79,16 @@ struct EnvironmentInspectorView: View {
                 }
             }
         }
+        .sheet(isPresented: $isSSHProfilesPresented) {
+            SSHProfilesSheet(runtime: runtime) { tabID in
+                runtime.selectTab(id: tabID)
+                appState.openInspector(.terminal)
+            }
+        }
         .task {
             syncRetentionSelectionFromModel()
             await inspector.evaluateEnvironmentPlan()
+            await runtime.refreshSSHProfiles()
         }
         .confirmationDialog(
             "Run 6-Step Cleanup Transaction?",
@@ -88,6 +102,105 @@ struct EnvironmentInspectorView: View {
             Text("Follows AGENT-OS.md's crash-recoverable cleanup for '\(lease.workingDirectoryName)'. Retention policy: \(lease.retentionPolicy.displayName). Originals and verified exports are never removed.")
         }
     }
+
+    // MARK: - Execution Methods & Runtimes (Transparent 3-Way Comparison)
+
+    @ViewBuilder
+    private func executionMethodsSection(palette: RivetPalette) -> some View {
+        Section {
+            // 1. Native iOS RE CLI
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Label("Native iOS RE CLI", systemImage: "apple.terminal")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.primaryText)
+                    Spacer(minLength: 4)
+                    InspectorBadgePill(text: "Offline · Instant", tint: palette.statusVerified, systemImage: "bolt.fill")
+                }
+                Text("Built-in pure-Swift Mach-O & POSIX CLI sandboxed to your project: macho, otool, nm, disasm, strings, xxd, plist, git, diff, and core file tools.")
+                    .font(.caption)
+                    .foregroundStyle(palette.secondaryText)
+                Button {
+                    Task {
+                        _ = await runtime.openNativeRECLISession()
+                        appState.openInspector(.terminal)
+                    }
+                } label: {
+                    Label("Open CLI", systemImage: "apple.terminal")
+                }
+                .buttonStyle(.glassProminent)
+                .tint(palette.accent)
+                .controlSize(.small)
+            }
+            .padding(.vertical, 2)
+
+            // 2. Remote SSH (Mac Build Host / Linux Server)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Label("Remote SSH (Mac / Linux)", systemImage: "server.rack")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.primaryText)
+                    Spacer(minLength: 4)
+                    InspectorBadgePill(
+                        text: "\(runtime.sshProfiles.count) Saved",
+                        tint: runtime.sshProfiles.isEmpty ? palette.secondaryText : palette.accent,
+                        systemImage: "network"
+                    )
+                }
+                Text("Real interactive bash, zsh, xcodebuild, lldb, and radare2 PTY sessions via NIOSSH with Keychain Ed25519 keys and TOFU host-key pinning.")
+                    .font(.caption)
+                    .foregroundStyle(palette.secondaryText)
+                Button {
+                    isSSHProfilesPresented = true
+                } label: {
+                    Label(
+                        "Configure SSH Hosts (\(runtime.sshProfiles.count))",
+                        systemImage: "server.rack"
+                    )
+                }
+                .buttonStyle(.glass)
+                .controlSize(.small)
+            }
+            .padding(.vertical, 2)
+
+            // 3. On-Device ARM64 Linux Rootfs
+            VStack(alignment: .leading, spacing: 6) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Label("On-Device ARM64 Linux Rootfs", systemImage: "shippingbox")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.primaryText)
+                        Spacer(minLength: 4)
+                        rootfsHonestyBadge(palette: palette)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("On-Device ARM64 Linux Rootfs", systemImage: "shippingbox")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.primaryText)
+                        rootfsHonestyBadge(palette: palette)
+                    }
+                }
+                Text("Real HTTPS download, mandatory SHA-256 verification, and .tar.gz/.tar.xz extraction into a crash-recoverable lease. iOS does not ship a native Linux kernel; attach an ARM64 runtime or SSH Linux host to execute ELF binaries.")
+                    .font(.caption)
+                    .foregroundStyle(palette.secondaryText)
+            }
+            .padding(.vertical, 2)
+        } header: {
+            Text("Execution Methods & Runtimes")
+        } footer: {
+            Text("Rivet always shows exactly which OS and backend runs each command or build.")
+        }
+    }
+
+    private func rootfsHonestyBadge(palette: RivetPalette) -> some View {
+        InspectorBadgePill(
+            text: "Rootfs Provisioning — Attach ARM64 Runtime or SSH Bridge",
+            tint: palette.statusWarning,
+            systemImage: "exclamationmark.shield"
+        )
+    }
+
+    // MARK: - Minimum Environment Planner
 
     @ViewBuilder
     private func plannerSection(palette: RivetPalette) -> some View {
@@ -168,6 +281,8 @@ struct EnvironmentInspectorView: View {
         }
     }
 
+    // MARK: - Retention Controls
+
     @ViewBuilder
     private func retentionControlsSection(palette: RivetPalette) -> some View {
         Section {
@@ -194,14 +309,8 @@ struct EnvironmentInspectorView: View {
                 }
             }
 
-            InspectorKeyValueRow(
-                label: "Private Task State",
-                value: privateStateEffect(for: retentionSelection)
-            )
-            InspectorKeyValueRow(
-                label: "Shared Base Cache",
-                value: sharedCacheEffect(for: retentionSelection)
-            )
+            InspectorKeyValueRow(label: "Private Task State", value: privateStateEffect(for: retentionSelection))
+            InspectorKeyValueRow(label: "Shared Base Cache", value: sharedCacheEffect(for: retentionSelection))
         } header: {
             Text("Retention Controls")
         } footer: {
@@ -211,12 +320,9 @@ struct EnvironmentInspectorView: View {
 
     private func syncRetentionSelectionFromModel() {
         switch inspector.selectedRetention {
-        case .autoDeleteOS:
-            retentionSelection = 0
-        case .saveRecipe:
-            retentionSelection = 1
-        case .keepOffline:
-            retentionSelection = 2
+        case .autoDeleteOS: retentionSelection = 0
+        case .saveRecipe: retentionSelection = 1
+        case .keepOffline: retentionSelection = 2
         case .keepUntil(let date):
             retentionSelection = 3
             keepUntilDate = date
@@ -226,14 +332,10 @@ struct EnvironmentInspectorView: View {
     private func applySelectedRetentionPolicy() {
         let policy: RetentionPolicy
         switch retentionSelection {
-        case 1:
-            policy = .saveRecipe
-        case 2:
-            policy = .keepOffline
-        case 3:
-            policy = .keepUntil(keepUntilDate)
-        default:
-            policy = .autoDeleteOS
+        case 1: policy = .saveRecipe
+        case 2: policy = .keepOffline
+        case 3: policy = .keepUntil(keepUntilDate)
+        default: policy = .autoDeleteOS
         }
         inspector.selectedRetention = policy
         Task { await inspector.evaluateEnvironmentPlan() }

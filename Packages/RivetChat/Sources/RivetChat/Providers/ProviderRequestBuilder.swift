@@ -24,6 +24,11 @@ public struct ProviderRequestOptions: Codable, Hashable, Sendable {
     public let geminiThinking: GeminiThinkingConfiguration
     public let uploadConfirmed: Bool
     public let toolSchemasJSON: [String]
+    public let anthropicPromptCaching: Bool
+    public let authMode: ProviderAuthMode?
+    public let customAuthHeaderName: String?
+    public let extraHeaders: [String: String]
+    public let isMistralTarget: Bool
 
     public init(
         reasoningEffort: ReasoningEffort = .auto,
@@ -31,7 +36,12 @@ public struct ProviderRequestOptions: Codable, Hashable, Sendable {
         anthropicThinking: AnthropicThinkingConfiguration = .omitted,
         geminiThinking: GeminiThinkingConfiguration = GeminiThinkingConfiguration(),
         uploadConfirmed: Bool = false,
-        toolSchemasJSON: [String] = []
+        toolSchemasJSON: [String] = [],
+        anthropicPromptCaching: Bool = false,
+        authMode: ProviderAuthMode? = nil,
+        customAuthHeaderName: String? = nil,
+        extraHeaders: [String: String] = [:],
+        isMistralTarget: Bool = false
     ) {
         self.reasoningEffort = reasoningEffort
         self.maxOutputTokens = maxOutputTokens
@@ -39,6 +49,11 @@ public struct ProviderRequestOptions: Codable, Hashable, Sendable {
         self.geminiThinking = geminiThinking
         self.uploadConfirmed = uploadConfirmed
         self.toolSchemasJSON = toolSchemasJSON
+        self.anthropicPromptCaching = anthropicPromptCaching
+        self.authMode = authMode
+        self.customAuthHeaderName = customAuthHeaderName
+        self.extraHeaders = extraHeaders
+        self.isMistralTarget = isMistralTarget
     }
 }
 
@@ -100,7 +115,7 @@ public enum ProviderRequestBuilder {
         let parsedTools = deployment.supportsTools ? parseToolSchemas(options.toolSchemasJSON) : []
 
         let url = buildEndpointURL(baseURL: baseURL, deployment: deployment)
-        let headers = buildHeaders(deployment: deployment, apiKey: apiKey)
+        let headers = buildHeaders(deployment: deployment, apiKey: apiKey, options: options)
 
         let bodyObject: [String: Any]
         let opaqueCount: Int
@@ -130,7 +145,8 @@ public enum ProviderRequestBuilder {
                 mappedEffort: mappedEffort,
                 thinking: options.anthropicThinking,
                 maxTokens: resolvedMaxTokens,
-                tools: parsedTools
+                tools: parsedTools,
+                enablePromptCaching: options.anthropicPromptCaching
             )
         case .geminiGenerateContentSSE:
             (bodyObject, opaqueCount) = try ProviderPayloadEncoders.buildGeminiBody(
@@ -147,7 +163,8 @@ public enum ProviderRequestBuilder {
                 payload: payload,
                 deployment: deployment,
                 mappedEffort: mappedEffort,
-                maxTokens: resolvedMaxTokens
+                maxTokens: resolvedMaxTokens,
+                tools: parsedTools
             )
             opaqueCount = 0
         case .appleFoundationModels:
@@ -199,7 +216,22 @@ public enum ProviderRequestBuilder {
                 opaqueCount += 1
             }
 
-            if !msg.content.isEmpty {
+            let imageAttachments = msg.attachments.filter { ($0.imageBase64?.isEmpty == false) }
+            if !imageAttachments.isEmpty {
+                var parts: [[String: Any]] = []
+                if !msg.content.isEmpty {
+                    parts.append(["type": "input_text", "text": msg.content])
+                }
+                for att in imageAttachments {
+                    guard let b64 = att.imageBase64 else { continue }
+                    let resolved = PreFlightMessageNormalizer.resolveImageMIMEType(base64: b64, explicitMIME: att.mimeType)
+                    parts.append([
+                        "type": "input_image",
+                        "image_url": "data:\(resolved.mimeType);base64,\(resolved.rawBase64)"
+                    ])
+                }
+                inputItems.append(["role": openAIRole(msg.role), "content": parts])
+            } else if !msg.content.isEmpty {
                 inputItems.append([
                     "role": openAIRole(msg.role),
                     "content": msg.content
@@ -263,10 +295,25 @@ public enum ProviderRequestBuilder {
                 }
                 continue
             }
-            var entry: [String: Any] = [
-                "role": openAIRole(msg.role),
-                "content": msg.content
-            ]
+            let imageAttachments = msg.attachments.filter { ($0.imageBase64?.isEmpty == false) }
+            var entry: [String: Any] = ["role": openAIRole(msg.role)]
+            if !imageAttachments.isEmpty {
+                var parts: [[String: Any]] = []
+                if !msg.content.isEmpty {
+                    parts.append(["type": "text", "text": msg.content])
+                }
+                for att in imageAttachments {
+                    guard let b64 = att.imageBase64 else { continue }
+                    let resolved = PreFlightMessageNormalizer.resolveImageMIMEType(base64: b64, explicitMIME: att.mimeType)
+                    parts.append([
+                        "type": "image_url",
+                        "image_url": ["url": "data:\(resolved.mimeType);base64,\(resolved.rawBase64)"]
+                    ])
+                }
+                entry["content"] = parts
+            } else {
+                entry["content"] = msg.content
+            }
             if !msg.toolCalls.isEmpty {
                 entry["tool_calls"] = msg.toolCalls.map { call in
                     [
@@ -314,20 +361,57 @@ public enum ProviderRequestBuilder {
         return components.url ?? baseURL
     }
 
-    private static func buildHeaders(deployment: ModelDeploymentRecord, apiKey: String?) -> [String: String] {
+    private static func buildHeaders(
+        deployment: ModelDeploymentRecord,
+        apiKey: String?,
+        options: ProviderRequestOptions
+    ) -> [String: String] {
         var headers: [String: String] = ["Content-Type": "application/json"]
-        switch deployment.provider {
-        case .anthropic:
-            if let apiKey { headers["x-api-key"] = apiKey }
+        if deployment.streamingProtocol == .anthropicMessagesSSE || deployment.provider == .anthropic {
             headers["anthropic-version"] = deployment.apiVersion ?? "2023-06-01"
-        case .gemini:
-            if let apiKey { headers["x-goog-api-key"] = apiKey }
-        case .azureOpenAI:
-            if let apiKey { headers["api-key"] = apiKey }
-        case .openAI, .customOpenAICompatible, .awsBedrock:
-            if let apiKey { headers["Authorization"] = "Bearer \(apiKey)" }
-        case .appleOnDevice:
-            break
+        }
+
+        if let authMode = options.authMode {
+            if let apiKey, !apiKey.isEmpty {
+                switch authMode {
+                case .none, .awsSigV4:
+                    break
+                case .bearer:
+                    headers["Authorization"] = "Bearer \(apiKey)"
+                case .xAPIKey:
+                    headers["x-api-key"] = apiKey
+                case .customHeader:
+                    let headerName = ProviderExtraHeader.sanitizeHeaderName(
+                        options.customAuthHeaderName ?? "X-API-Key",
+                        fallback: "X-API-Key"
+                    )
+                    headers[headerName] = apiKey
+                }
+            }
+        } else {
+            switch deployment.provider {
+            case .anthropic:
+                if let apiKey { headers["x-api-key"] = apiKey }
+            case .gemini:
+                if let apiKey { headers["x-goog-api-key"] = apiKey }
+            case .azureOpenAI:
+                if let apiKey { headers["api-key"] = apiKey }
+            case .openAI, .customOpenAICompatible, .awsBedrock:
+                if let apiKey { headers["Authorization"] = "Bearer \(apiKey)" }
+            case .appleOnDevice:
+                break
+            }
+        }
+
+        for (rawName, rawValue) in options.extraHeaders {
+            let name = ProviderExtraHeader.sanitizeHeaderName(rawName)
+            let value = ProviderExtraHeader.sanitizeHeaderValue(rawValue)
+            guard !name.isEmpty, !value.isEmpty else { continue }
+            if name.lowercased() == "anthropic-beta", let existing = headers["anthropic-beta"] {
+                headers["anthropic-beta"] = "\(existing),\(value)"
+            } else {
+                headers[name] = value
+            }
         }
         return headers
     }

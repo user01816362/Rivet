@@ -9,7 +9,7 @@ extension TypedToolRegistry {
             summary: "Lists registered Rivet tools filtered by domain, side-effect class, or keyword query.",
             sideEffect: .readOnly,
             parameters: [
-                RivetToolParameter(name: "domain", type: "string", description: "Optional tool domain filter (meta, app, project, artifact, analysis, workbench, environment, terminal, chat, task, mcp, report).", isRequired: false),
+                RivetToolParameter(name: "domain", type: "string", description: "Optional tool domain filter (meta, agent, app, project, artifact, analysis, docs, workbench, environment, terminal, chat, task, mcp, report).", isRequired: false),
                 RivetToolParameter(name: "query", type: "string", description: "Optional keyword substring matched against tool names and summaries.", isRequired: false),
                 RivetToolParameter(name: "sideEffect", type: "string", description: "Optional ToolSideEffectClass filter.", isRequired: false, enumValues: ["readOnly", "uiNavigation", "workspaceMutation", "environmentMutation", "networkAccess", "externalUpload", "sensitiveData", "irreversibleAction"])
             ],
@@ -85,6 +85,19 @@ extension TypedToolRegistry {
                 RivetToolParameter(name: "appearance", type: "string", description: "Desired appearance theme.", isRequired: true, enumValues: ["system", "light", "dark"])
             ],
             resultSchemaSummary: "AppActionReceipt JSON"
+        ),
+
+        // Interactive Agent Clarification domain (1)
+        RivetToolDefinition(
+            name: "agent.ask_user",
+            domain: "agent",
+            summary: "Pauses the active turn to ask the user 1–4 structured clarification questions with optional multiple-choice options and free-text input.",
+            sideEffect: .readOnly,
+            parameters: [
+                RivetToolParameter(name: "title", type: "string", description: "Optional short title for the clarification card (default 'Clarification Needed').", isRequired: false),
+                RivetToolParameter(name: "questionsJSON", type: "string", description: "JSON array of 1–4 question objects: [{\"id\":\"q1\",\"prompt\":\"...\",\"options\":[\"A\",\"B\"],\"allowsMultipleSelection\":false,\"allowsFreeText\":true}].", isRequired: true)
+            ],
+            resultSchemaSummary: "{ status, request: AgentClarificationRequest, response?: AgentClarificationResponse }"
         )
     ]
 
@@ -250,6 +263,17 @@ extension TypedToolRegistry {
                 RivetToolParameter(name: "retentionPolicy", type: "string", description: "Default retention policy identifier.", isRequired: true, enumValues: ["autoDeleteOS", "saveRecipe", "keepOffline", "keepUntil"])
             ],
             resultSchemaSummary: "AppActionReceipt JSON"
+        ),
+        RivetToolDefinition(
+            name: "project.notes",
+            domain: "project",
+            summary: "Reads, writes, appends, or clears persistent Markdown investigation notes at Notes/agent-notes.md inside the active project workspace.",
+            sideEffect: .workspaceMutation,
+            parameters: [
+                RivetToolParameter(name: "action", type: "string", description: "Notes operation to execute.", isRequired: true, enumValues: ["read", "write", "append", "clear"]),
+                RivetToolParameter(name: "content", type: "string", description: "Markdown content required for 'write' and 'append' actions (max 64 KB).", isRequired: false)
+            ],
+            resultSchemaSummary: "{ action, relativePath, exists, byteCount, sha256, content, taintInspection }"
         )
     ]
 }
