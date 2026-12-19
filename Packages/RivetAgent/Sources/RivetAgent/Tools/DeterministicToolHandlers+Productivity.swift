@@ -1,4 +1,5 @@
 import Foundation
+import RivetAnalysis
 import RivetCore
 
 /// Manages persistent per-project markdown notes at `Notes/agent-notes.md` via `SafePath`.

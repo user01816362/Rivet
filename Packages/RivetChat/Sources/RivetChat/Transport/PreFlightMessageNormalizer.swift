@@ -44,8 +44,14 @@ public enum PreFlightMessageNormalizer {
     /// (except `\t`, `\n`, `\r`), DEL (`0x7F`), and Unicode noncharacters (`0xFFFE`, `0xFFFF`).
     public static func scrubText(_ text: String) -> String {
         guard !text.isEmpty else { return text }
+        return scrubUTF16Units(Array(text.utf16))
+    }
 
-        let units = Array(text.utf16)
+    /// Removes lone UTF-16 surrogates from raw UTF-16 code units before decoding to UTF-8,
+    /// and strips NUL, C0 controls (except `\t`, `\n`, `\r`), DEL (`0x7F`), and noncharacters.
+    public static func scrubUTF16Units(_ units: [UInt16]) -> String {
+        guard !units.isEmpty else { return "" }
+
         var validUnits: [UInt16] = []
         validUnits.reserveCapacity(units.count)
         var idx = 0

@@ -222,11 +222,11 @@ struct BedrockAndResilienceTests {
     @Test("PreFlightMessageNormalizer scrubs UTF-16 surrogates/C0 controls, repairs orphan tool_use, and remaps Mistral IDs")
     func preFlightMessageNormalizerAllPasses() {
         // Lone UTF-16 high surrogate (0xD800) + NUL + BEL + valid emoji surrogate pair (😀 = D83D DE00)
-        // Use NSString(characters:length:) to preserve the raw unpaired UTF-16 surrogate rather than U+FFFD.
         let badUnits: [UInt16] = [0x0041, 0xD800, 0x0000, 0x0007, 0x000A, 0xD83D, 0xDE00, 0x0042]
-        let dirty = NSString(characters: badUnits, length: badUnits.count) as String
-        let cleaned = PreFlightMessageNormalizer.scrubText(dirty)
-        #expect(cleaned == "A\n😀B")
+        let cleanedUnits = PreFlightMessageNormalizer.scrubUTF16Units(badUnits)
+        #expect(cleanedUnits == "A\n😀B")
+        let cleanedText = PreFlightMessageNormalizer.scrubText("A\u{0000}\u{0007}\u{007F}\n😀B")
+        #expect(cleanedText == "A\n😀B")
 
         // Orphan tool_use repair + Mistral 9-char Base62 bijective remapping
         let messages: [OutgoingContextMessage] = [

@@ -103,7 +103,7 @@ public final class StreamingXZDecoder {
 
     /// Convenience `Data` overload for `finish`.
     public func finish(emit: (Data) throws -> Void) throws {
-        try finish { out in
+        try finish { (out: UnsafeRawBufferPointer) in
             try emit(Data(out))
         }
     }
